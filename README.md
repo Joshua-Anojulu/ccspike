@@ -1,5 +1,8 @@
 # ccspike
 
+[![CI](https://github.com/Joshua-Anojulu/ccspike/actions/workflows/ci.yml/badge.svg)](https://github.com/Joshua-Anojulu/ccspike/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Find and contextualize the requests that dominate a Claude Code usage window.
 
 If you run a lot of Claude Code tabs at once, the usage percentage moves without telling you

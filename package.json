@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Find and contextualize the requests that dominate a Claude Code usage window. Offline, read-only, per token category, per tab.",
   "license": "MIT",
+  "author": "Joshua Anojulu",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Joshua-Anojulu/ccspike.git"
+  },
+  "homepage": "https://github.com/Joshua-Anojulu/ccspike#readme",
+  "bugs": {
+    "url": "https://github.com/Joshua-Anojulu/ccspike/issues"
+  },
   "type": "module",
   "bin": {
     "ccspike": "./dist/cli.js"
