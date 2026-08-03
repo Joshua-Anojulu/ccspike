@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: test · ${{ matrix.os }} · node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # ccspike was developed on Windows only. The plan flags cross-platform
+        # path handling and CLAUDE_CONFIG_DIR as an untested risk, so the point
+        # of this matrix is the OS axis, not the Node axis.
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Tests need TypeScript type stripping, which lands in Node 22.6.
+        node: ['22.x', '24.x']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Smoke — help exits cleanly
+        run: node dist/cli.js --help
+
+      - name: Smoke — a machine with no transcripts must not crash
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/empty-config"
+          node dist/cli.js --config-dir "$RUNNER_TEMP/empty-config"
+          node dist/cli.js --config-dir "$RUNNER_TEMP/does-not-exist"
+
+      - name: Smoke — --json emits valid JSON on an empty corpus
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/empty-config"
+          node dist/cli.js --config-dir "$RUNNER_TEMP/empty-config" --json > out.json
+          node -e "const o=require('fs').readFileSync('out.json','utf8');const j=JSON.parse(o);if(j.schema!=='ccspike/v1')throw new Error('bad schema');console.log('ok')"
+
+      - name: Smoke — CLAUDE_CONFIG_DIR is honoured
+        shell: bash
+        env:
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/empty-config
+        run: |
+          mkdir -p "$RUNNER_TEMP/empty-config"
+          node dist/cli.js --json > env.json
+          node -e "JSON.parse(require('fs').readFileSync('env.json','utf8'));console.log('ok')"
+
+  engines-floor:
+    name: engines floor · node 20.11
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # package.json declares engines >=20.11. The test suite cannot run
+          # here (no type stripping), but the SHIPPED artifact is plain JS and
+          # must work, so this job builds it and runs it.
+          node-version: '20.11'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run the built CLI on the declared minimum Node
+        run: |
+          node dist/cli.js --help
+          mkdir -p "$RUNNER_TEMP/empty-config"
+          node dist/cli.js --config-dir "$RUNNER_TEMP/empty-config" --json > out.json
+          node -e "JSON.parse(require('fs').readFileSync('out.json','utf8'));console.log('ok')"
+
+  privacy:
+    name: privacy · no real transcripts committed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No .jsonl may ever be committed
+        run: |
+          if git ls-files | grep -E '\.jsonl$'; then
+            echo "::error::A .jsonl file is committed. Transcripts contain real prompts and tab titles."
+            exit 1
+          fi
+          echo "ok — no transcripts in the tree"
+
+      - name: PLAN.md provenance hash must survive checkout
+        run: |
+          node -e "
+          const fs=require('fs'),crypto=require('crypto');
+          const raw=fs.readFileSync('PLAN.md','utf8');
+          const m=raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
+          const fm=m[0];
+          const recorded=(fm.match(/final_body_sha256:\s*([0-9a-f]{64})/)||[])[1];
+          const body=raw.slice(fm.length);
+          const got=crypto.createHash('sha256').update(body,'utf8').digest('hex');
+          if(!recorded){console.log('no recorded hash; skipping');process.exit(0)}
+          if(got!==recorded){
+            console.error('::error::PLAN.md body hash mismatch. Recorded '+recorded+' but got '+got+' (CRLF conversion?)');
+            process.exit(1);
+          }
+          console.log('ok — body hash matches approved-final');
+          "
