@@ -1,0 +1,37 @@
+{
+  "name": "ccspike",
+  "version": "0.1.0",
+  "description": "Find and contextualize the requests that dominate a Claude Code usage window. Offline, read-only, per token category, per tab.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "ccspike": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --experimental-strip-types test/*.test.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "claude-code",
+    "usage",
+    "tokens",
+    "cache",
+    "cli",
+    "offline"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

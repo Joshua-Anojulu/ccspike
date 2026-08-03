@@ -1,0 +1,8 @@
+# Normalise to LF in the repo and on checkout.
+* text=auto eol=lf
+
+# PLAN.md's approved-final provenance is a sha256 over its body. CRLF checkout
+# changes that hash and breaks verification, so this file must stay LF on every
+# platform — including Windows with core.autocrlf=true.
+PLAN.md text eol=lf
+PLAN-REVIEW-LOG.md text eol=lf
