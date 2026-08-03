@@ -50,6 +50,14 @@ requests, ten requests accounted for **79.4% of cache-creation** — with a sing
 Ranking finds something worth finding in cache-creation. It mostly does not elsewhere, and the
 report says so rather than implying otherwise.
 
+**Concentration is also window-dependent, and the tool will not pretend otherwise.** Widen to
+24 hours and the same workload flattens to a top-10 share of 34.3% — the heaviest ten requests
+sit within a few percent of each other rather than forming a spike. Both numbers are real. A
+five-hour window is where a single dominant request stands out; a day-long one mostly tells you
+which tab was busy. This is why every ranking is printed with its share of the window: so you
+can see whether the ranking is meaningful before you act on it, rather than trusting that a
+"top 10" implies concentration.
+
 ## Options
 
 | Flag | Meaning |

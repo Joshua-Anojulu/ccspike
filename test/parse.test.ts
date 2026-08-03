@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyIndex, indexEntry, utf8Bytes } from '../src/parse.ts';
+import { emptyIndex, indexEntry, isHarnessEnvelope, utf8Bytes } from '../src/parse.ts';
 import { aiTitle, assistant, attachment, toolResult, usage, userPrompt } from './fixtures.ts';
 
 describe('transcript parsing', () => {
@@ -35,6 +35,44 @@ describe('transcript parsing', () => {
     assert.equal(ix.context.get('p1'), undefined);
     assert.equal(ix.context.get('p2')?.promptText, 'the real prompt');
     assert.equal(ix.firstPrompts.get(S)?.text, 'the real prompt');
+  });
+
+  test('harness envelopes are not reported as prompts, even when isMeta is unset', () => {
+    // Measured over 24h of live transcripts: 125 of 443 user text turns were
+    // harness-injected with isMeta UNSET. Reporting them as "nearest prompt"
+    // attributes machine-generated text to the user.
+    const ix = emptyIndex();
+    const S = 'sess-a';
+    const envelopes = [
+      '<task-notification>agent finished</task-notification>',
+      '<command-name>/loop</command-name>',
+      '<local-command-stdout>ok</local-command-stdout>',
+      '<bash-input>ls -la</bash-input>',
+      '<bash-stdout>total 0</bash-stdout>',
+      '<system-reminder>remember this</system-reminder>',
+    ];
+    envelopes.forEach((text, i) => {
+      indexEntry(ix, userPrompt({ uuid: `env${i}`, sessionId: S, at: i, text }), S);
+    });
+    for (let i = 0; i < envelopes.length; i++) {
+      assert.equal(ix.context.get(`env${i}`), undefined, `envelope ${i} must not be a prompt`);
+    }
+    // ...and it must not become the tab title either.
+    assert.equal(ix.firstPrompts.get(S), undefined);
+
+    // A real prompt still registers.
+    indexEntry(ix, userPrompt({ uuid: 'real', sessionId: S, at: 99, text: 'actually change' }), S);
+    assert.equal(ix.context.get('real')?.promptText, 'actually change');
+    assert.equal(ix.firstPrompts.get(S)?.text, 'actually change');
+  });
+
+  test('isHarnessEnvelope suppresses tags but leaves ordinary prose alone', () => {
+    assert.equal(isHarnessEnvelope('<task-notification>x'), true);
+    assert.equal(isHarnessEnvelope('  <bash-input>ls'), true, 'leading whitespace tolerated');
+    assert.equal(isHarnessEnvelope('fix the <div> rendering'), false, 'tag mid-sentence is prose');
+    assert.equal(isHarnessEnvelope('why is x < y in this code?'), false);
+    assert.equal(isHarnessEnvelope('<TaskNotification>'), false, 'only lowercase envelopes');
+    assert.equal(isHarnessEnvelope('continue'), false);
   });
 
   test('tool_result payloads are sized in UTF-8 BYTES, never estimated tokens', () => {

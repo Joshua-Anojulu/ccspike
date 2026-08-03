@@ -55,6 +55,27 @@ export function emptyIndex(): Index {
   };
 }
 
+/**
+ * Does this user turn look like a harness envelope rather than something the
+ * human typed?
+ *
+ * `isMeta` does NOT cover this. Measured over 24h of live transcripts, 443 user
+ * text turns included 125 harness-injected ones that `isMeta` left unflagged —
+ * 76 `<task-notification>`, 23 `<command-name>`, 22 `<local-command-stdout>`,
+ * and bash input/output envelopes. Only `<local-command-caveat>` was marked.
+ * Reporting those as "nearest prompt" claims the user wrote text the harness
+ * generated, which is exactly the kind of unearned claim this tool refuses.
+ *
+ * The rule is a generic opening-tag match rather than a fixed blacklist so new
+ * envelope types do not leak through as they are introduced. The tradeoff is
+ * deliberate: a genuine prompt that opens with a lowercase tag is suppressed
+ * and the report simply shows no prompt. Losing a prompt is recoverable;
+ * attributing a machine message to the user is not.
+ */
+export function isHarnessEnvelope(text: string): boolean {
+  return /^\s*<[a-z][a-z0-9-]*>/.test(text);
+}
+
 function parseTimestamp(v: unknown): number | null {
   if (typeof v !== 'string') return null;
   const t = Date.parse(v);
@@ -105,9 +126,9 @@ export function indexEntry(index: Index, raw: Record<string, unknown>, fallbackS
 
   if (e.type === 'user') {
     if (typeof content === 'string') {
-      // isMeta marks harness-injected turns (local command caveats, hook output).
-      // Those are not things Josh typed, so they must not be reported as prompts.
-      if (!e.isMeta && content.trim()) {
+      // isMeta marks only SOME harness-injected turns, so the envelope check
+      // carries the rest. Neither is redundant.
+      if (!e.isMeta && content.trim() && !isHarnessEnvelope(content)) {
         ctx.promptText = content;
         hasContext = true;
         recordFirstPrompt(index, sessionId, timestamp, content);
@@ -123,7 +144,13 @@ export function indexEntry(index: Index, raw: Record<string, unknown>, fallbackS
             bytes: utf8Bytes(b.content),
             isError: b.is_error === true,
           });
-        } else if (b.type === 'text' && typeof b.text === 'string' && !e.isMeta && b.text.trim()) {
+        } else if (
+          b.type === 'text' &&
+          typeof b.text === 'string' &&
+          !e.isMeta &&
+          b.text.trim() &&
+          !isHarnessEnvelope(b.text)
+        ) {
           ctx.promptText = b.text;
           recordFirstPrompt(index, sessionId, timestamp, b.text);
           hasContext = true;
