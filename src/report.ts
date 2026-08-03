@@ -262,6 +262,231 @@ function renderDiagnostics(result: AnalysisResult): string[] {
   return lines;
 }
 
+/**
+ * The compact view — the default.
+ *
+ * The full report prints a ranking per category, but only cache-creation ever
+ * concentrates: on live windows its top-10 share runs 34–79% while raw input
+ * and cache-read sit near 1–4% with every row tied at the same value. Roughly
+ * ninety lines of tied rows above the one section worth reading is not honest
+ * output, it is padding. So the compact view leads with per-tab cache-creation
+ * and states plainly that the other categories are diffuse.
+ *
+ * Nothing is hidden — every number remains in --full and --json.
+ */
+export function renderCompact(result: AnalysisResult): string {
+  const out: string[] = [];
+  const cc = result.totals.cacheCreation.total;
+  const hours = (result.window.until - result.window.since) / 3_600_000;
+
+  out.push('');
+  out.push(
+    `  ${c.bold('ccspike')}${c.dim(` · trailing ${trimNum(hours)}h · ${result.stats.requestsInWindow} requests · ${result.perTab.length} tab${result.perTab.length === 1 ? '' : 's'}`)}`,
+  );
+  out.push('');
+
+  if (result.stats.requestsInWindow === 0) {
+    out.push(c.dim('  No requests in this window.'));
+    out.push('');
+    return out.join('\n');
+  }
+
+  // --- Per-tab cache-creation: the one table worth glancing at. ---
+  out.push(`  ${c.bold('CACHE-CREATION')}  ${c.cyan(formatTokens(cc))}`);
+  const tabs = [...result.perTab].sort((a, b) => b.counts.cacheCreation - a.counts.cacheCreation);
+  for (const t of tabs) {
+    const share = cc > 0 ? (t.counts.cacheCreation / cc) * 100 : 0;
+    out.push(
+      `    ${formatTokens(t.counts.cacheCreation).padStart(8)}  ${`${share.toFixed(0)}%`.padStart(4)}  ` +
+        `${truncate(t.title, 42).padEnd(42)} ${c.dim(`${t.requestCount} req`)}`,
+    );
+  }
+  out.push('');
+
+  // --- The single heaviest request, with just enough context to recognise it. ---
+  const top = result.rankings.cacheCreation[0];
+  if (top) {
+    const ctx = result.contexts.get(top.id);
+    const tab = result.tabs.get(top.sessionId);
+    const share = cc > 0 ? (top.counts.cacheCreation / cc) * 100 : 0;
+    out.push(`  ${c.bold('HEAVIEST SINGLE REQUEST')}`);
+    out.push(
+      `    ${c.cyan(formatTokens(top.counts.cacheCreation))}  ${share.toFixed(0)}%  ` +
+        `${c.dim(top.firstTimestamp ? formatClock(top.firstTimestamp).slice(11) : '—')}  ` +
+        `${truncate(tab?.title ?? top.sessionId.slice(0, 8), 38)}`,
+    );
+    if (ctx?.prompt) out.push(`    ${c.dim('prompt:')} "${truncate(ctx.prompt.text, 64)}"`);
+    if (ctx?.hops !== null && ctx?.hops !== undefined) {
+      out.push(
+        c.dim(`    ${ctx.hops} hops, ${formatDuration(ctx.idleGapSeconds)} from its ancestor`),
+      );
+    }
+    out.push('');
+  }
+
+  // --- The other three categories, stated as diffuse rather than ranked. ---
+  const diffuse: string[] = [];
+  for (const cat of CATEGORIES) {
+    if (cat === 'cacheCreation') continue;
+    const t = result.totals[cat];
+    const ranked = result.rankings[cat];
+    const topShare =
+      t.total > 0 ? (ranked.reduce((s, r) => s + r.counts[cat], 0) / t.total) * 100 : 0;
+    diffuse.push(`${CATEGORY_LABELS[cat]} ${formatTokens(t.total)} ${c.dim(`(top-10 ${topShare.toFixed(0)}%)`)}`);
+  }
+  out.push(c.dim('  diffuse, ranking not informative:  ') + diffuse.join(c.dim(' · ')));
+
+  const notable = result.diagnostics.filter((d) => !DIAGNOSTIC_EFFECTS[d.code].benign);
+  if (notable.length > 0) {
+    out.push(c.yellow(`  ${notable.length} diagnostic${notable.length === 1 ? '' : 's'}`) + c.dim(' — see --full'));
+  }
+  out.push(c.dim('  ccspike --full for per-request detail'));
+  out.push('');
+
+  return out.join('\n');
+}
+
+/**
+ * The minimum needed to draw a status line.
+ *
+ * This is what gets cached, NOT the rendered string: the line contains a
+ * "here" figure that differs per tab, and with 15–17 concurrent tabs sharing
+ * one cache a pre-rendered string would show every tab the first tab's number.
+ */
+export interface StatusSnapshot {
+  computedAt: number;
+  windowHours: number;
+  cacheCreationTotal: number;
+  requestCount: number;
+  tabs: { sessionId: string; title: string; cacheCreation: number; requestCount: number }[];
+}
+
+export function toStatusSnapshot(result: AnalysisResult, computedAt: number): StatusSnapshot {
+  return {
+    computedAt,
+    windowHours: (result.window.until - result.window.since) / 3_600_000,
+    cacheCreationTotal: result.totals.cacheCreation.total,
+    requestCount: result.stats.requestsInWindow,
+    tabs: result.perTab
+      .map((t) => ({
+        sessionId: t.sessionId,
+        title: t.title,
+        cacheCreation: t.counts.cacheCreation,
+        requestCount: t.requestCount,
+      }))
+      .sort((a, b) => b.cacheCreation - a.cacheCreation),
+  };
+}
+
+const STATUS_SEP = ' · ';
+/** Below this, a tab title is unrecognisable and the clause is not worth its width. */
+const MIN_TITLE = 6;
+const MAX_TITLE = 28;
+
+/**
+ * A single line, sized for a status bar. No trailing newline, no ANSI — the
+ * host decides styling, and a colour code leaking into a status bar is worse
+ * than plain text.
+ *
+ * `maxWidth` is a hard character budget. There is no single right format,
+ * because every user pairs this with a different status line in a different
+ * terminal: what fits next to a bare prompt overflows next to a HUD that
+ * already spends ninety columns. So the line is assembled from clauses in
+ * priority order and degrades to fit whatever room it is given, rather than
+ * committing to one layout that is wrong for most people.
+ *
+ * Priority, least valuable dropped first:
+ *   3. total  — often duplicated by whatever status line you already run
+ *   2. here   — your tab's share, meaningless if you are not in a tracked tab
+ *   1. top    — which tab is actually responsible; the reason the tool exists
+ *
+ * `sessionId` marks which tab is asking. Claude Code hands the status-line
+ * command a JSON blob on stdin containing it.
+ */
+export function renderStatusLine(
+  snap: StatusSnapshot,
+  sessionId: string | null,
+  maxWidth?: number,
+): string {
+  // ABSENT means unconstrained. ZERO means there is no room left — usually
+  // because a composing wrapper measured an existing status line that already
+  // filled the row. Conflating the two prints a full-width segment into a bar
+  // with nothing left in it, which is exactly the overflow this is meant to
+  // prevent.
+  const budget = maxWidth === undefined ? Infinity : Math.max(0, maxWidth);
+  if (budget === 0) return '';
+
+  if (snap.requestCount === 0) {
+    const empty = `cc 0/${trimNum(snap.windowHours)}h`;
+    return empty.length <= budget ? empty : '';
+  }
+
+  const total = `cc ${formatTokens(snap.cacheCreationTotal)}/${trimNum(snap.windowHours)}h`;
+
+  const hereTab = sessionId ? snap.tabs.find((t) => t.sessionId === sessionId) : undefined;
+  const here = hereTab
+    ? `here ${formatTokens(hereTab.cacheCreation)} ${
+        snap.cacheCreationTotal > 0
+          ? Math.round((hereTab.cacheCreation / snap.cacheCreationTotal) * 100)
+          : 0
+      }%`
+    : null;
+
+  // Naming the heaviest tab only helps when it is not the one you are in.
+  const worst = snap.tabs[0];
+  const showTop = worst !== undefined && worst.sessionId !== sessionId;
+
+  // Richest first. Each entry is the fixed clauses plus whether `top` is included;
+  // `top` is elastic because its tab title can be truncated to fit.
+  const ladder: { fixed: string[]; withTop: boolean }[] = [
+    { fixed: [total, ...(here ? [here] : [])], withTop: showTop },
+    { fixed: here ? [here] : [total], withTop: showTop },
+    { fixed: [], withTop: showTop },
+    { fixed: here ? [here] : [total], withTop: false },
+    { fixed: [total], withTop: false },
+  ];
+
+  for (const rung of ladder) {
+    const line = assemble(rung.fixed, rung.withTop ? worst : undefined, budget);
+    if (line !== null) return line;
+  }
+  return '';
+}
+
+/**
+ * Fit `fixed` clauses plus an optional `top` clause into `budget`, spending any
+ * leftover room on a longer tab title rather than leaving it unused.
+ */
+function assemble(
+  fixed: string[],
+  worst: StatusSnapshot['tabs'][number] | undefined,
+  budget: number,
+): string | null {
+  if (!worst) {
+    if (fixed.length === 0) return null;
+    const line = fixed.join(STATUS_SEP);
+    return line.length <= budget ? line : null;
+  }
+
+  const tokens = formatTokens(worst.cacheCreation);
+  const prefix = fixed.length ? fixed.join(STATUS_SEP) + STATUS_SEP : '';
+  // "top " + title + " " + tokens
+  const overhead = prefix.length + 4 + 1 + tokens.length;
+  const room = budget === Infinity ? MAX_TITLE : budget - overhead;
+  if (room < MIN_TITLE) return null;
+
+  const titleWidth = Math.min(MAX_TITLE, Math.floor(room), worst.title.length);
+  return `${prefix}top ${truncate(worst.title, titleWidth)} ${tokens}`;
+}
+
+function truncate(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+function trimNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
 export function toJson(result: AnalysisResult, opts: { includePrompts: boolean }): unknown {
   return {
     schema: 'ccspike/v1',

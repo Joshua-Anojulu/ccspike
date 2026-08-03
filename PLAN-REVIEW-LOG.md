@@ -427,3 +427,42 @@ plan's diagnostic model, not reasons to revise it." They are binding on the impl
 - Act 2 then caught two foundational graph defects that would have produced silently broken output:
   47% of parent edges point at non-request entries, and 319/319 multi-line requests carry internal
   edges requiring contraction.
+
+---
+
+## Divergence from the approved plan (2026-08-03, post-approval)
+
+PLAN.md is left byte-for-byte as approved so its `final_body_sha256` keeps
+verifying. This section records where the shipped tool has since moved past it,
+so the plan is never mistaken for a current description of the code.
+
+**Status line, added.** PLAN.md lists "Hooks, daemons, watchers, statuslines,
+background processes" under Out of scope. A status line now ships (`--status`,
+plus `statusline/compose.mjs`). Josh asked for it explicitly after using the CLI
+and finding that dropping out to a terminal defeated the purpose.
+
+The out-of-scope entry was not arbitrary and the reasons still hold, so the
+implementation is constrained to respect them:
+
+- **No daemon, no watcher, no background process.** `--status` is the same
+  one-shot read-only CLI. It runs, prints, exits.
+- **Nothing is written to `~/.claude`.** The snapshot cache lives in the OS temp
+  directory. The read-only guarantee is intact and is asserted by a test.
+- **No polling.** A snapshot is recomputed on demand when it ages past its TTL,
+  and a lock ensures one process does it rather than one per tab.
+
+**Compact output is now the default; the plan's report is `--full`.** Item 15
+says "Terminal report plus --json". Both still exist. What changed is which one
+you get by default: on live windows the raw-input and cache-read rankings are
+ten rows tied at identical values (top-10 share 1-4%), which pushed the only
+informative section below ninety lines of noise.
+
+**Prompt correlation is stricter than item 12 describes.** The plan gates
+`history.jsonl` on a matching `sessionId`, which shipped. Implementation then
+found that `isMeta` flags only some harness-injected user turns: 125 of 443 over
+24h were harness-generated with `isMeta` unset. Those are now excluded from
+prompt reporting too.
+
+None of these touch the accounting core the four review rounds actually
+hardened - merging, contraction, lineage, diagnostics, category separation.
+A re-review would be warranted before v1.0 if the status line grows scope.

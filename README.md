@@ -22,26 +22,21 @@ npx ccspike
 <!-- Illustrative output. Fabricated, not a real session — see Privacy below. -->
 
 ```
-  WINDOW TOTALS BY CATEGORY
-  These are four separate meters. They bill differently and are never added up.
+  ccspike · trailing 5h · 453 requests · 5 tabs
 
-    category         total      requests   ungrouped   ambiguous(excl)
-    raw input             418        425           1   0
-    output              379.6K       425           1   0
-    cache-read          114.9M       425           1   0
-    cache-creation        6.59M      425           1   0
+  CACHE-CREATION  2.60M
+       1.09M   42%  Audit the billing service              176 req
+       1.05M   40%  Migrate the scheduler                  122 req
+      250.4K   10%  Rewrite the ingest worker              104 req
+      124.2K    5%  Draft the release notes                 41 req
 
-  TOP 5 BY CACHE-CREATION   — 71.2% of window cache-creation
+  HEAVIEST SINGLE REQUEST
+    275.9K  11%  19:37:19  Audit the billing service
+    prompt: "keep going"
+    8 hops, 8.0m from its ancestor
 
-    1.      719K   10.9%  14:22:07  Migrate the billing schema
-        distance from ancestor: 4 hops, 36.0s
-        nearest prompt: "keep going"
-        preceding tool_result payloads: 512B across 1 (largest 512B)
-
-    2.      204K    3.1%  14:31:55  Rewrite the ingest worker
-        distance from ancestor: 6 hops, 12.4s
-        ancestor tool calls: Read(88B), Grep(140B)
-        preceding tool_result payloads: 84.1KB across 3 (largest 61.7KB)
+  diffuse, ranking not informative:  raw input 844 (top-10 2%) · output 443.1K (top-10 16%) · cache-read 78.48M (top-10 4%)
+  ccspike --full for per-request detail
 ```
 
 Concentration is real but **category-specific**. On one measured five-hour window of 425
@@ -62,13 +57,77 @@ can see whether the ranking is meaningful before you act on it, rather than trus
 
 | Flag | Meaning |
 |---|---|
+| `--full` | The detailed report: every category ranked, plus diagnostics. |
+| `--status` | One line, for a status bar. Cached — see below. |
 | `--since <when>` | Window start, inclusive. ISO timestamp or relative (`5h`, `90m`, `2d`). |
 | `--until <when>` | Window end, exclusive. Default: now. |
-| `--top <n>` | Requests ranked per category. Default: 10. |
+| `--top <n>` | Requests ranked per category, with `--full`. Default: 10. |
 | `--json` | Machine-readable output instead of the terminal report. |
 | `--no-prompts` | Redact prompt text and tab titles from `--json`. |
 | `--no-history` | Skip `~/.claude/history.jsonl` prompt correlation. |
 | `--config-dir <p>` | Override the config directory (else `CLAUDE_CONFIG_DIR`, else `~/.claude`). |
+| `--session <id>` | Which tab counts as "here" for `--status`. Usually read from stdin. |
+| `--status-ttl <ms>` | How long a cached status snapshot stays fresh. Default: 60000. |
+| `--status-width <n>` | Character budget for `--status`. Else `CCSPIKE_STATUS_WIDTH`, else `COLUMNS`. |
+
+## Using it inside a Claude Code session
+
+Dropping out to a terminal to ask why your terminal is slow is a poor trade, so
+there are two in-session paths.
+
+**A `/ccspike` skill.** Copy `skill/ccspike/` into `~/.claude/skills/`. Then
+`/ccspike` prints the compact view inline, `/ccspike full` the detailed one, and
+`/ccspike 24h` widens the window.
+
+**A status line.** Add to `~/.claude/settings.json`:
+
+```json
+"statusLine": { "type": "command", "command": "ccspike --status" }
+```
+
+Claude Code passes the session id on stdin, so each tab reports its own share:
+
+```
+cc 2.7M/5h · here 1.05M 40% · top Audit the billin… 1.10M
+```
+
+A full analysis takes about a second — far too slow to repeat on every render —
+so `--status` serves a cached snapshot and only one process recomputes when it
+expires. With many tabs open that matters: a cold cache would otherwise start
+one analysis per tab simultaneously. The cache lives in the OS temp directory,
+never in the Claude config directory, which stays strictly read-only.
+
+### It fits the room it is given
+
+There is no single correct width. Everyone pairs this with a different status
+line in a different terminal, and tab titles vary wildly in length, so the line
+is assembled from clauses in priority order and degrades to fit its budget —
+dropping the window total first (whatever status line you already run probably
+shows it), then your own tab's share, keeping *which tab is responsible* longest:
+
+```
+--status-width 70   cc 2.7M/5h · here 1.05M 40% · top Audit the billin… 1.10M
+--status-width 40   here 1.05M 40% · top Audit the… 1.10M
+--status-width 25   top Audit the bil… 1.10M
+--status-width 0    (nothing — there is no room)
+```
+
+### Already have a status line?
+
+Claude Code allows only one command, so compose rather than replace. The wrapper
+runs yours first, measures how many columns it actually used, and hands ccspike
+the remainder:
+
+```json
+"statusLine": {
+  "type": "command",
+  "command": "node /path/to/ccspike/statusline/compose.mjs \"<your existing command>\""
+}
+```
+
+Both children receive the same stdin payload, since stdin can only be consumed
+once and whichever ran second would otherwise be unable to identify the tab. If
+your command fails, hangs, or writes to stderr, ccspike's segment still renders.
 
 ## Three things it deliberately refuses to do
 

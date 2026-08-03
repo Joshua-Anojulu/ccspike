@@ -1,9 +1,25 @@
 #!/usr/bin/env node
 import { analyze } from './analyze.ts';
-import { renderReport, toJson } from './report.ts';
+import {
+  renderCompact,
+  renderReport,
+  renderStatusLine,
+  toJson,
+  toStatusSnapshot,
+} from './report.ts';
+import {
+  acquireLock,
+  cacheKey,
+  isFresh,
+  readSnapshot,
+  releaseLock,
+  writeSnapshot,
+} from './cache.ts';
+import { configDir } from './discover.ts';
 import type { AnalysisWindow } from './types.ts';
 
 const DEFAULT_WINDOW_HOURS = 5;
+const DEFAULT_STATUS_TTL_MS = 60_000;
 
 const HELP = `
 ccspike — find and contextualize the requests that dominate a Claude Code usage window
@@ -15,14 +31,43 @@ USAGE
   npx ccspike [options]
 
 OPTIONS
+  --full             The detailed report: every category ranked, plus diagnostics.
+  --status           One line, for a status bar. Cached; see STATUS LINE below.
   --since <when>     Window start, inclusive. ISO timestamp or relative ("5h", "90m", "2d").
   --until <when>     Window end, exclusive. ISO timestamp. Default: now.
-  --top <n>          Requests to rank per category. Default: 10.
+  --top <n>          Requests to rank per category, with --full. Default: 10.
   --json             Emit JSON instead of the terminal report.
   --no-prompts       Redact prompt text and tab titles from --json output.
   --no-history       Skip ~/.claude/history.jsonl prompt correlation.
   --config-dir <p>   Override the Claude config directory (else CLAUDE_CONFIG_DIR, else ~/.claude).
+  --session <id>     Which tab counts as "here" for --status. Usually read from stdin.
+  --status-ttl <ms>  How long a cached status snapshot stays fresh. Default: 60000.
+  --status-width <n> Character budget for --status. Else CCSPIKE_STATUS_WIDTH, else COLUMNS.
   -h, --help         Show this help.
+
+STATUS LINE
+  Add to ~/.claude/settings.json:
+
+    "statusLine": { "type": "command", "command": "ccspike --status" }
+
+  Claude Code passes the session id on stdin, so each tab reports its own share.
+  A full analysis takes about a second, far too slow to repeat on every render,
+  so --status serves a cached snapshot and only one process recomputes when it
+  expires. The cache lives in the OS temp directory, never in the Claude config
+  directory, which stays strictly read-only.
+
+  The line fits whatever width you give it, dropping the window total first,
+  then your tab's share, keeping "which tab is responsible" longest:
+
+    --status-width 70   cc 2.7M/5h · here 1.05M 40% · top Audit GitHub re… 1.10M
+    --status-width 40   here 1.05M 40% · top Audit GitH… 1.10M
+    --status-width 25   top Audit GitHub… 1.10M
+
+  ALREADY USE A STATUS LINE? Claude Code allows only one command, so compose
+  them instead of replacing yours. The wrapper runs yours first, measures how
+  many columns it used, and gives ccspike the remainder:
+
+    node <ccspike>/statusline/compose.mjs "<your existing command>"
 
 NOTES
   Token categories are reported separately and never summed — raw input, output,
@@ -43,11 +88,25 @@ interface Args {
   prompts: boolean;
   history: boolean;
   configDir?: string;
+  session?: string;
+  statusTtl: number;
+  statusWidth?: number;
+  full: boolean;
+  status: boolean;
   help: boolean;
 }
 
 export function parseArgs(argv: string[]): Args {
-  const args: Args = { top: 10, json: false, prompts: true, history: true, help: false };
+  const args: Args = {
+    top: 10,
+    json: false,
+    prompts: true,
+    history: true,
+    statusTtl: DEFAULT_STATUS_TTL_MS,
+    full: false,
+    status: false,
+    help: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     switch (a) {
@@ -74,6 +133,27 @@ export function parseArgs(argv: string[]): Args {
         break;
       case '--config-dir':
         args.configDir = argv[++i];
+        break;
+      case '--session':
+        args.session = argv[++i];
+        break;
+      case '--status-ttl': {
+        const v = Number(argv[++i]);
+        if (!Number.isFinite(v) || v < 0) throw new Error(`--status-ttl expects a non-negative number`);
+        args.statusTtl = v;
+        break;
+      }
+      case '--status-width': {
+        const v = Number(argv[++i]);
+        if (!Number.isFinite(v) || v < 0) throw new Error(`--status-width expects a non-negative number`);
+        args.statusWidth = v;
+        break;
+      }
+      case '--full':
+        args.full = true;
+        break;
+      case '--status':
+        args.status = true;
         break;
       case '-h':
       case '--help':
@@ -134,6 +214,11 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args.status) {
+    process.stdout.write(`${await statusLine(args, window)}\n`);
+    return;
+  }
+
   const result = await analyze({
     window,
     root: args.configDir,
@@ -143,8 +228,117 @@ async function main(): Promise<void> {
 
   if (args.json) {
     process.stdout.write(`${JSON.stringify(toJson(result, { includePrompts: args.prompts }), null, 2)}\n`);
-  } else {
+  } else if (args.full) {
     process.stdout.write(renderReport(result, { top: args.top }));
+  } else {
+    process.stdout.write(renderCompact(result));
+  }
+}
+
+/**
+ * Produce the status line, preferring a cached snapshot.
+ *
+ * Failure here must never surface as an error: a status line that prints a
+ * stack trace into the user's prompt is worse than one that prints nothing.
+ */
+async function statusLine(args: Args, window: AnalysisWindow): Promise<string> {
+  const root = args.configDir ?? configDir();
+  const key = cacheKey(root, window.until - window.since);
+  const sessionId = args.session ?? (await readSessionIdFromStdin());
+  const width = resolveStatusWidth(args);
+  const now = Date.now();
+
+  try {
+    const cached = await readSnapshot(key);
+    if (isFresh(cached, args.statusTtl, now)) {
+      return renderStatusLine(cached!, sessionId, width);
+    }
+
+    // Stale or absent. Exactly one process recomputes; the rest serve what they
+    // have for one more cycle rather than starting 17 concurrent analyses.
+    const mine = await acquireLock(key);
+    if (!mine) {
+      return cached ? renderStatusLine(cached, sessionId, width) : '';
+    }
+
+    try {
+      const result = await analyze({
+        window,
+        root: args.configDir,
+        top: 1,
+        // Prompt correlation is irrelevant to a one-line summary and is the
+        // slowest optional step, so the status path skips it.
+        useHistory: false,
+      });
+      const snap = toStatusSnapshot(result, Date.now());
+      await writeSnapshot(key, snap);
+      return renderStatusLine(snap, sessionId, width);
+    } finally {
+      await releaseLock(key);
+    }
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Claude Code hands a status-line command a JSON blob on stdin containing the
+ * session id. Read it if it is there, but never block: if nothing arrives
+ * promptly the line simply omits the "here" figure.
+ */
+/**
+ * How many characters the status line may use.
+ *
+ * Explicit flag wins, then CCSPIKE_STATUS_WIDTH, then COLUMNS. Absent all
+ * three the line is unconstrained - correct for a bare status line, and the
+ * reason the compose wrapper passes a measured remainder instead.
+ */
+function resolveStatusWidth(args: Args): number | undefined {
+  if (args.statusWidth !== undefined) return args.statusWidth;
+  for (const key of ['CCSPIKE_STATUS_WIDTH', 'COLUMNS']) {
+    const raw = process.env[key];
+    if (raw === undefined) continue;
+    const v = Number(raw);
+    if (Number.isFinite(v) && v > 0) return v;
+  }
+  return undefined;
+}
+
+async function readSessionIdFromStdin(): Promise<string | null> {
+  if (process.stdin.isTTY) return null;
+  const raw = await new Promise<string>((resolve) => {
+    let buf = '';
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      process.stdin.removeAllListeners('data');
+      resolve(buf);
+    };
+    const timer = setTimeout(finish, 200);
+    if (typeof timer.unref === 'function') timer.unref();
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => {
+      buf += chunk;
+      if (buf.length > 1_000_000) finish();
+    });
+    process.stdin.on('end', () => {
+      clearTimeout(timer);
+      finish();
+    });
+    process.stdin.on('error', () => {
+      clearTimeout(timer);
+      finish();
+    });
+  });
+
+  if (!raw.trim()) return null;
+  try {
+    const o = JSON.parse(raw) as Record<string, unknown>;
+    const id = o.session_id ?? o.sessionId;
+    return typeof id === 'string' && id ? id : null;
+  } catch {
+    return null;
   }
 }
 
