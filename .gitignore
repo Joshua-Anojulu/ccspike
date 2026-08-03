@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.omc/
+
+# Privacy: transcripts contain full prompts and generated tab titles.
+# No real transcript may ever be committed. Fixtures are synthetic only.
+*.jsonl
+!test/fixtures/**/*.jsonl
+
+# ccspike's own output carries prompt excerpts and titles.
+ccspike-*.json
