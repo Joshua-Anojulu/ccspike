@@ -16,22 +16,29 @@ npx ccspike
 
 ## What it actually tells you
 
+<!-- Illustrative output. Fabricated, not a real session — see Privacy below. -->
+
 ```
   WINDOW TOTALS BY CATEGORY
   These are four separate meters. They bill differently and are never added up.
 
     category         total      requests   ungrouped   ambiguous(excl)
-    raw input             135         72           1   0
-    output              89.0K         72           1   0
-    cache-read          7.40M         72           1   0
-    cache-creation     282.7K         72           1   0
+    raw input             418        425           1   0
+    output              379.6K       425           1   0
+    cache-read          114.9M       425           1   0
+    cache-creation        6.59M      425           1   0
 
-  TOP 5 BY CACHE-CREATION   — 49.5% of window cache-creation
+  TOP 5 BY CACHE-CREATION   — 71.2% of window cache-creation
 
-    1.    42.5K   15.0%  17:35:32  Audit GitHub repos and update readmes
-        distance from ancestor: no resolved ancestor
-        nearest prompt: "continue"
-        preceding tool_result payloads: 20.2KB across 1 (largest 20.2KB)
+    1.      719K   10.9%  14:22:07  Migrate the billing schema
+        distance from ancestor: 4 hops, 36.0s
+        nearest prompt: "keep going"
+        preceding tool_result payloads: 512B across 1 (largest 512B)
+
+    2.      204K    3.1%  14:31:55  Rewrite the ingest worker
+        distance from ancestor: 6 hops, 12.4s
+        ancestor tool calls: Read(88B), Grep(140B)
+        preceding tool_result payloads: 84.1KB across 3 (largest 61.7KB)
 ```
 
 Concentration is real but **category-specific**. On one measured five-hour window of 425
