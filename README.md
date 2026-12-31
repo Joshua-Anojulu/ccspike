@@ -15,9 +15,9 @@ memory leak tab, with the prompt "show me the diff" and the note "3 hops, 1.4m f
 The last lines say raw input, output and cache-read are diffuse and that ranking them is not
 informative, and that one diagnostic is waiting in the full report.](docs/report.png)
 
-That is the real output of the tool. The transcripts under it are made up, by `docs/demo.mjs`, so
-that the picture can be reproduced without anyone's private prompts. In that window of 433 requests,
-the ten heaviest requests are 76% of all the cache-creation tokens and one request alone is 18%.
+That is the tool's own output. The transcripts behind it are invented, written by `docs/demo.mjs`,
+so the picture can be reproduced without anyone's private prompts. In that window of 433 requests,
+the ten heaviest requests hold 76% of all the cache-creation tokens and one request holds 18%.
 The other three kinds of token are spread so evenly that a ranking of them says nothing, and the
 report says so on its last line instead of printing one anyway.
 
@@ -234,6 +234,9 @@ CI runs on every push and pull request: the tests on Linux, macOS and Windows ag
 the tests because it has no type stripping), smoke runs against an empty and a missing config
 directory, and the privacy check. The workflow has read-only permissions and pinned action
 versions.
+
+`PLAN.md` is the plan I built from and `PLAN-REVIEW-LOG.md` the review rounds behind it, including
+the measurements that killed the feature this tool was originally meant to have.
 
 ## License
 
