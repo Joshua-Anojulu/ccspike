@@ -181,7 +181,8 @@ compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens
 Claude Code passes the session id on stdin, so each tab reports its own share. The line is assembled
 from clauses in priority order and gives up the least useful one first: the window total goes first
 (whatever status line you already run probably shows it), then your own tab's share, keeping *which
-tab is responsible* longest. Standing in the config-parser tab of the pinned demo corpus:
+tab is responsible* longest. Standing in the config-parser tab of the pinned demo corpus, with the
+width changed for each of the four lines below:
 
 ```bash
 node dist/cli.js --config-dir /tmp/ccspike-demo \
