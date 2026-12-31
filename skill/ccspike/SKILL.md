@@ -9,7 +9,8 @@ Report which tab and which requests dominated the usage window.
 
 ## Running it
 
-The command is `ccspike` (globally linked or `npx ccspike`).
+The command is `ccspike`, if the repo has been linked with `npm link`. It is not on npm,
+so `npx ccspike` does not work.
 
 | The user typed | Run |
 |---|---|

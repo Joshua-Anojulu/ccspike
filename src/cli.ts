@@ -28,7 +28,8 @@ ccspike — find and contextualize the requests that dominate a Claude Code usag
   works retroactively on spikes that predate installing it.
 
 USAGE
-  npx ccspike [options]
+  node dist/cli.js [options]      from a clone
+  ccspike [options]               after npm link
 
 OPTIONS
   --full             The detailed report: every category ranked, plus diagnostics.
@@ -46,7 +47,7 @@ OPTIONS
   -h, --help         Show this help.
 
 STATUS LINE
-  Add to ~/.claude/settings.json:
+  Add to ~/.claude/settings.json (after npm link, else the path to dist/cli.js):
 
     "statusLine": { "type": "command", "command": "ccspike --status" }
 
@@ -59,9 +60,9 @@ STATUS LINE
   The line fits whatever width you give it, dropping the window total first,
   then your tab's share, keeping "which tab is responsible" longest:
 
-    --status-width 70   cc 2.7M/5h · here 1.05M 40% · top Audit GitHub re… 1.10M
-    --status-width 40   here 1.05M 40% · top Audit GitH… 1.10M
-    --status-width 25   top Audit GitHub… 1.10M
+    70:  cc 3.80M/5h · here 1.23M 32% · top Trace the memory leak in th… 1.76M
+    40:  here 1.23M 32% · top Trace the me… 1.76M
+    25:  top Trace the memo… 1.76M
 
   ALREADY USE A STATUS LINE? Claude Code allows only one command, so compose
   them instead of replacing yours. The wrapper runs yours first, measures how
