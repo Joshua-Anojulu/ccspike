@@ -52,10 +52,11 @@ STATUS LINE
     "statusLine": { "type": "command", "command": "ccspike --status" }
 
   Claude Code passes the session id on stdin, so each tab reports its own share.
-  A full analysis takes about a second, far too slow to repeat on every render,
-  so --status serves a cached snapshot and only one process recomputes when it
-  expires. The cache lives in the OS temp directory, never in the Claude config
-  directory, which stays strictly read-only.
+  A full analysis grows with the transcripts: tenths of a second over a few
+  megabytes, seconds over a hundred. Either way it is too slow to repeat on
+  every render, so --status serves a cached snapshot and only one process
+  recomputes when it expires. The cache lives in the OS temp directory, never
+  in the Claude config directory, which stays strictly read-only.
 
   The line fits whatever width you give it, dropping the window total first,
   then your tab's share, keeping "which tab is responsible" longest:
@@ -283,16 +284,11 @@ async function statusLine(args: Args, window: AnalysisWindow): Promise<string> {
 }
 
 /**
- * Claude Code hands a status-line command a JSON blob on stdin containing the
- * session id. Read it if it is there, but never block: if nothing arrives
- * promptly the line simply omits the "here" figure.
- */
-/**
  * How many characters the status line may use.
  *
  * Explicit flag wins, then CCSPIKE_STATUS_WIDTH, then COLUMNS. Absent all
- * three the line is unconstrained - correct for a bare status line, and the
- * reason the compose wrapper passes a measured remainder instead.
+ * three the line is unconstrained, which is correct for a bare status line and
+ * the reason the compose wrapper passes a measured remainder instead.
  */
 function resolveStatusWidth(args: Args): number | undefined {
   if (args.statusWidth !== undefined) return args.statusWidth;
@@ -305,6 +301,11 @@ function resolveStatusWidth(args: Args): number | undefined {
   return undefined;
 }
 
+/**
+ * Claude Code hands a status-line command a JSON blob on stdin containing the
+ * session id. Read it if it is there, but never block: if nothing arrives
+ * promptly the line simply omits the "here" figure.
+ */
 async function readSessionIdFromStdin(): Promise<string | null> {
   if (process.stdin.isTTY) return null;
   const raw = await new Promise<string>((resolve) => {

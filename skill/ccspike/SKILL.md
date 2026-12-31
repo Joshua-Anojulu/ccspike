@@ -16,7 +16,8 @@ so `npx ccspike` does not work.
 |---|---|
 | `/ccspike` | `ccspike` |
 | `/ccspike full` | `ccspike --full` |
-| `/ccspike 24h`, `/ccspike 90m` | `ccspike --since 24h` |
+| `/ccspike 24h` | `ccspike --since 24h` |
+| `/ccspike 90m` | `ccspike --since 90m` |
 | `/ccspike full 24h` | `ccspike --full --since 24h` |
 
 If the command is not found, run it from the repo instead: `node <repo>/dist/cli.js`.
@@ -39,10 +40,12 @@ After the block, add at most two lines of interpretation. Good things to say:
 
 ## What the numbers mean
 
-- **Only cache-creation is worth ranking.** Its top-10 share runs 34-79% on real
-  windows; raw input and cache-read sit near 1-4% with rows tied at identical
-  values. The compact view already says so - do not present the diffuse
-  categories as findings.
+- **Usually only cache-creation is worth ranking.** Its top-10 share runs 34-79%
+  on real windows; raw input and cache-read sit near 1-4% with rows tied at
+  identical values. The report decides this per run, from the heaviest request
+  in each category, and labels what it finds. Go by the label it prints: never
+  present a category it calls diffuse as a finding, and do not skip one it calls
+  concentrated.
 - **Concentration depends on window length.** The same workload can show a 79%
   top-10 cache-creation share over five hours and 34% over 24. If the user asks
   which is "right", the answer is both - a short window finds a spike, a long

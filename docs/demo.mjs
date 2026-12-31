@@ -10,19 +10,34 @@
  * cases on purpose: one request split over two lines, one line with no
  * requestId, attachments between requests, and a harness-injected user turn.
  *
- *   node docs/demo.mjs /tmp/ccspike-demo
- *   node dist/cli.js --config-dir /tmp/ccspike-demo
+ *   node docs/demo.mjs <dir> [end-timestamp-iso] [scale]
+ *
+ * Give an end timestamp to pin the corpus to fixed clock times, so a report
+ * over the same window comes out identical on any machine on any day. Give a
+ * scale to multiply the number of requests per tab, which is how the timings
+ * in the README were measured; at scale 1 the corpus is the one in the
+ * screenshot.
+ *
+ *   node docs/demo.mjs /tmp/ccspike-demo 2026-12-31T16:00:00Z
+ *   node dist/cli.js --config-dir /tmp/ccspike-demo \
+ *     --since 2026-12-31T11:00:00Z --until 2026-12-31T16:00:00Z
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const target = process.argv[2];
 if (!target) {
-  console.error('usage: node demo.mjs <target-config-dir> [end-timestamp-iso]');
+  console.error('usage: node demo.mjs <target-config-dir> [end-timestamp-iso] [scale]');
   process.exit(2);
 }
 const END = process.argv[3] ? Date.parse(process.argv[3]) : Date.now() - 90_000;
 const START = END - 4.85 * 3_600_000;
+/** Requests per tab, multiplied. 1 is the corpus the README screenshot shows. */
+const SCALE = process.argv[4] ? Number(process.argv[4]) : 1;
+if (!Number.isFinite(SCALE) || SCALE <= 0) {
+  console.error('scale must be a positive number');
+  process.exit(2);
+}
 
 /** Small deterministic PRNG, so the same demo comes out twice. */
 function mulberry32(a) {
@@ -93,7 +108,8 @@ const TABS = [
 
 const files = new Map(); // relative path -> lines
 
-for (const [tabIndex, tab] of TABS.entries()) {
+for (const [tabIndex, entry] of TABS.entries()) {
+  const tab = { ...entry, requests: Math.max(1, Math.round(entry.requests * SCALE)) };
   const sessionId = `${['a1f4', 'b7c2', 'c9e8', 'd3a6', 'e5b1'][tabIndex]}-${String(tabIndex).padStart(4, '0')}-4f2a-9c0d-${String(tabIndex).repeat(12)}`;
   const lines = [{ type: 'ai-title', sessionId, aiTitle: tab.title }];
 
@@ -262,6 +278,8 @@ for (const [rel, lines] of files) {
   writeFileSync(full, `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`, 'utf8');
 }
 
+const lineCount = [...files.values()].reduce((n, lines) => n + lines.length, 0);
 console.error(
-  `wrote ${files.size} transcript file(s) under ${target} covering ${iso(START)} to ${iso(END)}`,
+  `wrote ${files.size} transcript file(s), ${lineCount} lines, under ${target}` +
+    ` covering ${iso(START)} to ${iso(END)}`,
 );
