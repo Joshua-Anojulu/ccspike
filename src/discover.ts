@@ -65,6 +65,51 @@ export async function discoverTranscripts(
   return out;
 }
 
+/**
+ * What is on disk, ignoring the window.
+ *
+ * Only built when a window comes back empty. "No requests in this window" is
+ * true of a machine that has never run Claude Code, of one whose transcripts
+ * are all older than the window, and of a mistyped `--config-dir`, and the
+ * three need different answers from the reader.
+ */
+export interface CorpusSummary {
+  /** The config directory that was read. */
+  root: string;
+  /** `<root>/projects`, where transcripts live. */
+  projects: string;
+  rootExists: boolean;
+  projectsExists: boolean;
+  /** Every `.jsonl` under `<root>/projects`, whatever its age. */
+  transcripts: number;
+  /** Newest transcript mtime, or null when there are none. */
+  newestMtimeMs: number | null;
+}
+
+export async function describeCorpus(root: string): Promise<CorpusSummary> {
+  const files = await discoverTranscripts({ root });
+  let newest: number | null = null;
+  for (const f of files) {
+    if (newest === null || f.mtimeMs > newest) newest = f.mtimeMs;
+  }
+  return {
+    root,
+    projects: projectsDir(root),
+    rootExists: await isDirectory(root),
+    projectsExists: await isDirectory(projectsDir(root)),
+    transcripts: files.length,
+    newestMtimeMs: newest,
+  };
+}
+
+async function isDirectory(p: string): Promise<boolean> {
+  try {
+    return (await fs.stat(p)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 export interface ReadStats {
   files: number;
   lines: number;

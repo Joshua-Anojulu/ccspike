@@ -40,6 +40,44 @@ function formatDuration(seconds: number | null): string {
   return `${(s / 3600).toFixed(1)}h`;
 }
 
+function formatHops(hops: number): string {
+  return `${hops} hop${hops === 1 ? '' : 's'}`;
+}
+
+/**
+ * Share of a category held by the requests ranked in it.
+ *
+ * Printed next to every ranking, because "top 10" on its own implies a
+ * concentration that most windows do not have.
+ */
+export function topShare(result: AnalysisResult, cat: Category): number {
+  const total = result.totals[cat].total;
+  if (total <= 0) return 0;
+  return result.rankings[cat].reduce((s, r) => s + r.counts[cat], 0) / total;
+}
+
+/** Share of a category held by its single heaviest request. */
+export function spikeShare(result: AnalysisResult, cat: Category): number {
+  const total = result.totals[cat].total;
+  const top = result.rankings[cat][0];
+  if (total <= 0 || !top) return 0;
+  return top.counts[cat] / total;
+}
+
+/**
+ * Below this, nothing in the category stands out and a ranking of it is just
+ * the top of a flat pile.
+ *
+ * A share of the whole ranking cannot decide this on its own: ten requests out
+ * of twenty hold half a window however evenly it is spread. The heaviest
+ * single request can, at any window size. The shape this tool was built on has
+ * the diffuse categories topping out below two percent while cache-creation
+ * puts eighteen percent in one request. Which category is which is measured
+ * every run, never assumed: a window where output spikes must say so instead
+ * of repeating what is usually true.
+ */
+export const SPIKE_SHARE = 0.1;
+
 export function renderReport(result: AnalysisResult, opts: { top: number }): string {
   const out: string[] = [];
   const w = result.window;
@@ -57,6 +95,11 @@ export function renderReport(result: AnalysisResult, opts: { top: number }): str
     ),
   );
   out.push('');
+
+  if (result.stats.requestsInWindow === 0) {
+    out.push(...renderEmpty(result));
+    return out.join('\n');
+  }
 
   // --- Category totals. Never summed. ---
   out.push(c.bold('  WINDOW TOTALS BY CATEGORY'));
@@ -108,12 +151,13 @@ export function renderReport(result: AnalysisResult, opts: { top: number }): str
     const ranked = result.rankings[cat];
     if (ranked.length === 0) continue;
     const total = result.totals[cat].total;
-    const topShare = total > 0 ? ranked.reduce((s, r) => s + r.counts[cat], 0) / total : 0;
+    const share = topShare(result, cat);
 
     out.push(
       c.bold(`  TOP ${Math.min(opts.top, ranked.length)} BY ${CATEGORY_LABELS[cat].toUpperCase()}`) +
         c.dim(
-          `   — ${(topShare * 100).toFixed(1)}% of window ${CATEGORY_LABELS[cat]}`,
+          `   — ${(share * 100).toFixed(1)}% of window ${CATEGORY_LABELS[cat]}` +
+            (spikeShare(result, cat) < SPIKE_SHARE ? ', diffuse: ranking not informative' : ''),
         ),
     );
     out.push('');
@@ -186,7 +230,7 @@ function renderContext(ctx: RequestContext, r: LogicalRequest, cat: Category): s
 
   const distance =
     ctx.hops !== null
-      ? `${ctx.hops} hop${ctx.hops === 1 ? '' : 's'}, ${formatDuration(ctx.idleGapSeconds)}`
+      ? `${formatHops(ctx.hops)}, ${formatDuration(ctx.idleGapSeconds)}`
       : c.dim('no resolved ancestor');
   lines.push(indent + c.dim(`distance from ancestor: ${distance}`));
 
@@ -286,13 +330,21 @@ export function renderCompact(result: AnalysisResult): string {
   out.push('');
 
   if (result.stats.requestsInWindow === 0) {
-    out.push(c.dim('  No requests in this window.'));
-    out.push('');
+    out.push(...renderEmpty(result));
     return out.join('\n');
   }
 
   // --- Per-tab cache-creation: the one table worth glancing at. ---
-  out.push(`  ${c.bold('CACHE-CREATION')}  ${c.cyan(formatTokens(cc))}`);
+  const ccRanked = result.rankings.cacheCreation.length;
+  out.push(
+    `  ${c.bold('CACHE-CREATION')}  ${c.cyan(formatTokens(cc))}` +
+      (ccRanked > 0
+        ? c.dim(
+            `   top ${ccRanked} requests ${(topShare(result, 'cacheCreation') * 100).toFixed(0)}%` +
+              (spikeShare(result, 'cacheCreation') < SPIKE_SHARE ? ', nothing stands out' : ''),
+          )
+        : ''),
+  );
   const tabs = [...result.perTab].sort((a, b) => b.counts.cacheCreation - a.counts.cacheCreation);
   for (const t of tabs) {
     const share = cc > 0 ? (t.counts.cacheCreation / cc) * 100 : 0;
@@ -318,23 +370,36 @@ export function renderCompact(result: AnalysisResult): string {
     if (ctx?.prompt) out.push(`    ${c.dim('prompt:')} "${truncate(ctx.prompt.text, 64)}"`);
     if (ctx?.hops !== null && ctx?.hops !== undefined) {
       out.push(
-        c.dim(`    ${ctx.hops} hops, ${formatDuration(ctx.idleGapSeconds)} from its ancestor`),
+        c.dim(`    ${formatHops(ctx.hops)}, ${formatDuration(ctx.idleGapSeconds)} from its ancestor`),
       );
     }
     out.push('');
   }
 
-  // --- The other three categories, stated as diffuse rather than ranked. ---
+  // --- The other three categories. Which of them is diffuse is measured here,
+  // not assumed: usually all three are, but a window where one concentrates
+  // must say so instead of repeating the usual case. ---
   const diffuse: string[] = [];
+  const concentrated: string[] = [];
   for (const cat of CATEGORIES) {
     if (cat === 'cacheCreation') continue;
     const t = result.totals[cat];
     const ranked = result.rankings[cat];
-    const topShare =
-      t.total > 0 ? (ranked.reduce((s, r) => s + r.counts[cat], 0) / t.total) * 100 : 0;
-    diffuse.push(`${CATEGORY_LABELS[cat]} ${formatTokens(t.total)} ${c.dim(`(top-10 ${topShare.toFixed(0)}%)`)}`);
+    if (t.total === 0) {
+      diffuse.push(`${CATEGORY_LABELS[cat]} 0`);
+      continue;
+    }
+    const entry =
+      `${CATEGORY_LABELS[cat]} ${formatTokens(t.total)} ` +
+      c.dim(`(top-${ranked.length} ${(topShare(result, cat) * 100).toFixed(0)}%)`);
+    (spikeShare(result, cat) >= SPIKE_SHARE ? concentrated : diffuse).push(entry);
   }
-  out.push(c.dim('  diffuse, ranking not informative:  ') + diffuse.join(c.dim(' · ')));
+  if (diffuse.length > 0) {
+    out.push(c.dim('  diffuse, ranking not informative:  ') + diffuse.join(c.dim(' · ')));
+  }
+  if (concentrated.length > 0) {
+    out.push(c.yellow('  also concentrated, see --full:  ') + concentrated.join(c.dim(' · ')));
+  }
 
   const notable = result.diagnostics.filter((d) => !DIAGNOSTIC_EFFECTS[d.code].benign);
   if (notable.length > 0) {
@@ -344,6 +409,55 @@ export function renderCompact(result: AnalysisResult): string {
   out.push('');
 
   return out.join('\n');
+}
+
+/**
+ * Why the window came back empty.
+ *
+ * "No requests in this window" is the same sentence for a machine that has
+ * never run Claude Code, for a mistyped `--config-dir`, and for a real corpus
+ * that is simply older than five hours. Only the last one wants a wider
+ * window, so the report says which case this is and names the next command.
+ */
+function renderEmpty(result: AnalysisResult): string[] {
+  const out = [c.dim('  No requests in this window.'), ''];
+  const corpus = result.corpus;
+  if (!corpus) return [...out];
+
+  if (!corpus.rootExists) {
+    out.push(`  Nothing at ${corpus.root}`);
+    out.push(
+      c.dim('  Claude Code keeps its transcripts there. Point at another copy with'),
+      c.dim('  --config-dir <dir>, or set CLAUDE_CONFIG_DIR.'),
+    );
+  } else if (corpus.transcripts === 0) {
+    out.push(`  No transcripts under ${corpus.projects}`);
+    out.push(
+      c.dim('  That directory fills up as Claude Code runs. ccspike reads it and'),
+      c.dim('  never writes to it.'),
+    );
+  } else {
+    const newest = corpus.newestMtimeMs!;
+    out.push(
+      `  ${corpus.transcripts} transcript${corpus.transcripts === 1 ? '' : 's'} under ${corpus.projects},` +
+        ` newest written ${formatClock(newest)} UTC.`,
+    );
+    out.push(
+      newest >= result.window.until
+        ? c.dim('  That is after this window ended. Drop --until, or move it later.')
+        : c.dim(`  The window started ${formatClock(result.window.since)} UTC. Widen it: --since ${suggestSince(newest, result.window.until)}`),
+    );
+  }
+
+  out.push('');
+  return out;
+}
+
+/** A `--since` that would reach the newest transcript, rounded up. */
+export function suggestSince(newestMtimeMs: number, until: number): string {
+  const hours = (until - newestMtimeMs) / 3_600_000;
+  if (hours <= 24) return `${Math.max(1, Math.ceil(hours))}h`;
+  return `${Math.ceil(hours / 24)}d`;
 }
 
 /**
@@ -511,6 +625,15 @@ export function toJson(result: AnalysisResult, opts: { includePrompts: boolean }
       ]),
     ),
     cacheCreationBuckets: result.bucketSummary,
+    // Present only on an empty window, so a caller can tell "nothing here" from
+    // "nothing recent". The paths are local and go the way of the prompts.
+    corpus: result.corpus
+      ? {
+          ...result.corpus,
+          root: opts.includePrompts ? result.corpus.root : redact(result.corpus.root),
+          projects: opts.includePrompts ? result.corpus.projects : redact(result.corpus.projects),
+        }
+      : null,
     rankings: Object.fromEntries(
       CATEGORIES.map((cat) => [
         cat,

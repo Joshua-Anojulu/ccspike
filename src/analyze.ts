@@ -1,6 +1,12 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { configDir, discoverTranscripts, readEntries } from './discover.ts';
+import {
+  configDir,
+  describeCorpus,
+  discoverTranscripts,
+  readEntries,
+  type CorpusSummary,
+} from './discover.ts';
 import { contract, type ContractedGraph } from './graph.ts';
 import { emptyIndex, type Index, indexEntry } from './parse.ts';
 import { mergeRequests } from './merge.ts';
@@ -53,6 +59,12 @@ export interface AnalysisResult {
   transitions: Map<string, Transition>;
   diagnostics: Diagnostic[];
   bucketSummary: { ephemeral5m: number; ephemeral1h: number; unclassified: number; overflow: number };
+  /**
+   * Present only when the window held no requests, so the report can say which
+   * kind of nothing this is. Building it costs a second directory walk, which
+   * is why it is not built on the ordinary path.
+   */
+  corpus?: CorpusSummary;
   stats: {
     filesScanned: number;
     linesRead: number;
@@ -134,6 +146,7 @@ export async function analyze(opts: AnalyzeOptions): Promise<AnalysisResult> {
     transitions: graph.transitions,
     diagnostics,
     bucketSummary,
+    corpus: inWindow.length === 0 ? await describeCorpus(root) : undefined,
     stats: {
       filesScanned: files.length,
       linesRead: readStats.lines,
