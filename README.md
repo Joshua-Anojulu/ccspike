@@ -6,20 +6,22 @@ already keeps on your computer and names the tab, and the one request, that took
 
 It runs offline, it only reads, and it works on a jump that happened before you installed it.
 
-![Terminal output. The first line reads "ccspike, trailing 5h, 433 requests, 5 tabs". Under the
-heading "CACHE-CREATION 3.80M" five tabs are listed with their share of it: "Trace the memory leak
-in the worker" 1.76M and 46% over 148 requests, "Port the config parser to TypeScript" 1.23M and
-32%, "Fix the flaky upload test" 544.5K and 14%, "Review pull request 214" 195.8K and 5%, "Draft
-the release notes" 67.1K and 2%. Under "HEAVIEST SINGLE REQUEST": 690.0K, 18%, at 10:55:53, in the
-memory leak tab, with the prompt "show me the diff" and the note "3 hops, 1.4m from its ancestor".
-The last lines say raw input, output and cache-read are diffuse and that ranking them is not
-informative, and that one diagnostic is waiting in the full report.](docs/report.png)
+![Terminal output on a dark background. The first line reads "ccspike, trailing 5h, 433 requests,
+5 tabs". Under the heading "CACHE-CREATION 3.80M, top 10 requests 76%" five tabs are listed with
+their share of it: "Trace the memory leak in the worker" 1.76M and 46% over 148 requests, "Port the
+config parser to TypeScript" 1.23M and 32%, "Fix the flaky upload test" 544.5K and 14%, "Review
+pull request 214" 195.8K and 5%, "Draft the release notes" 67.1K and 2%. Under "HEAVIEST SINGLE
+REQUEST": 690.0K, 18%, at 12:10:06, in the memory leak tab, with the prompt "show me the diff" and
+the note "3 hops, 1.4m from its ancestor". The last lines say raw input, output and cache-read are
+diffuse and that ranking them is not informative, and that one diagnostic is waiting in the full
+report.](docs/report.png)
 
-That is the tool's own output. The transcripts behind it are invented, written by `docs/demo.mjs`,
-so the picture can be reproduced without anyone's private prompts. In that window of 433 requests,
-the ten heaviest requests hold 76% of all the cache-creation tokens and one request holds 18%.
-The other three kinds of token are spread so evenly that a ranking of them says nothing, and the
-report says so on its last line instead of printing one anyway.
+That is the tool's own output, not a drawing of it. The transcripts behind it are invented, written
+by `docs/demo.mjs`, so no private prompt is in the picture, and the two commands under "Try it"
+print it again on any machine, down to the clock times. In that window of 433 requests, the ten
+heaviest hold 76% of all the cache-creation tokens and one request holds 18%. The other three kinds
+of token are spread so evenly that a ranking of them says nothing, and the report says so on its
+last line instead of printing one anyway.
 
 Cache-creation is the kind that spikes. It counts the text written into the prompt cache, so a
 single request that re-reads a large file can be hundreds of times the size of its neighbours,
@@ -40,12 +42,21 @@ node dist/cli.js --full             # every category ranked, plus diagnostics
 It is not on npm, so `npx ccspike` does not work yet. `npm link` after the build gives you the short
 `ccspike` command, which is what the status line and the skill below expect.
 
-To get the picture above instead of your own data:
+Nothing to look at? If the window is empty the report names the directory it read and says what it
+found there, so you can tell a quiet afternoon from a config directory that is not where ccspike
+looked.
+
+These two commands print the picture above, number for number:
 
 ```bash
-node docs/demo.mjs /tmp/ccspike-demo
-node dist/cli.js --config-dir /tmp/ccspike-demo
+node docs/demo.mjs /tmp/ccspike-demo 2026-12-31T16:00:00Z
+node dist/cli.js --config-dir /tmp/ccspike-demo \
+  --since 2026-12-31T11:00:00Z --until 2026-12-31T16:00:00Z
 ```
+
+The timestamp pins the invented corpus to fixed clock times and the window to fixed edges. Without
+it the generator anchors itself to now, which is friendlier to poke at and gives you numbers that
+drift a little from mine as the window slides.
 
 ## What is measured and what is not
 
@@ -59,13 +70,17 @@ synthetic corpus, and you can run the same.
 **Concentration is category-specific.** On my machine, over a five-hour window of 425 requests, ten
 requests were 79.4% of cache-creation, with a single one at 719K against a median of 1.4K, while
 output (13.2%) and cache-read (6.6%) were spread thin. The synthetic corpus shows the same shape:
-76.2% for cache-creation, 12% for output, 6% for cache-read.
+76.2% for cache-creation, 11.5% for output, 5.7% for cache-read, which `--full` prints beside each
+ranking.
 
 **Concentration also depends on the window, and in a direction nothing guarantees.** On the
-synthetic corpus the top ten are 76.2% of the five-hour window and 17.8% of its last hour, because
-most of the heavy requests sit further back. On my machine the same workload went the other way:
-concentrated over five hours, flat over twenty-four. So every ranking is printed with its share of
-the window, to show whether the ranking is worth acting on before you act on it.
+synthetic corpus the top ten are 76.2% of the five-hour window and 17.2% of its last hour, because
+most of the heavy requests sit further back. Swap `--since 2026-12-31T15:00:00Z` into the second
+command above and the same corpus answers `top 10 requests 17%, nothing stands out`. On my machine
+the same workload went the other way: concentrated over five hours, flat over twenty-four. So every
+ranking carries its share of the window, and a category whose heaviest request holds less than a
+tenth of it is labelled diffuse, to show whether the ranking is worth acting on before you act
+on it.
 
 ## Three things it will not do
 
@@ -166,8 +181,13 @@ compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens
 Claude Code passes the session id on stdin, so each tab reports its own share. The line is assembled
 from clauses in priority order and gives up the least useful one first: the window total goes first
 (whatever status line you already run probably shows it), then your own tab's share, keeping *which
-tab is responsible* longest. These are real runs against the synthetic corpus, and at width 0 the
-command prints nothing at all:
+tab is responsible* longest. Standing in the config-parser tab of the pinned demo corpus:
+
+```bash
+node dist/cli.js --config-dir /tmp/ccspike-demo \
+  --since 2026-12-31T11:00:00Z --until 2026-12-31T16:00:00Z \
+  --session b7c2-0001-4f2a-9c0d-111111111111 --status --status-width 70
+```
 
 ```
 --status-width 70   cc 3.80M/5h · here 1.23M 32% · top Trace the memory leak in th… 1.76M
@@ -176,11 +196,17 @@ command prints nothing at all:
 --status-width 0
 ```
 
-A full analysis takes about a second over thirty thousand lines on my machine, which is far too slow
-to repeat on every render, so `--status` serves a cached snapshot and only one process recomputes
-when it expires. With many tabs open that matters: a cold cache would otherwise start one analysis
-per tab at the same moment. The cache lives in the OS temp directory, never in the Claude config
-directory, which stays read-only.
+At width 0 the command prints nothing at all. In a real session the id arrives on stdin and the
+flag is not needed.
+
+An analysis grows with the transcripts, and it is never cheap enough to repeat on every render. On
+a shared two-core Linux box: 0.3 s over the 3.5 MB demo corpus, and 3 to 5 s over a 99 MB one of
+29,380 lines, which `node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you want
+to time it yourself. So `--status` serves a cached snapshot and only one process recomputes when it
+expires: against that 99 MB corpus the status line costs 4.0 s cold and 0.15 s warm, and most of the
+warm figure is Node starting up. With many tabs open that matters: a cold cache would otherwise
+start one analysis per tab at the same moment. The cache lives in the OS temp directory, never in
+the Claude config directory, which stays read-only.
 
 **Already have a status line?** Claude Code allows one command, so compose instead of replacing. The
 wrapper runs yours first, measures how many columns it used, and hands ccspike the remainder:
@@ -219,15 +245,17 @@ block and makes no billing claim of any kind.
 
 ```bash
 npm install
-npm test        # 71 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
-                # totals, status-line widths, and an on-disk run over a temporary config dir
+npm test        # 82 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
+                # totals, what the report says, status-line widths, and an on-disk run
+                # over a temporary config dir
 npm run typecheck
 npm run build
 ```
 
-The tests are behavioural, so they notice when something real breaks. I checked that twice with
-planted mistakes: dropping the `(sessionId, requestId)` dedupe key, so that every line counts as its
-own request, fails 11 of them, and making the window boundary inclusive at the end fails 1.
+The tests are behavioural, so they notice when something real breaks. I checked that three times
+with planted mistakes: dropping the `(sessionId, requestId)` dedupe key, so that every line counts
+as its own request, fails 11 of them; making the window boundary inclusive at the end fails 1; and
+dropping the explanation an empty window prints fails 5.
 
 CI runs on every push and pull request: the tests on Linux, macOS and Windows against Node 22 and
 24, a build and run of the shipped JavaScript on Node 20.11 (the declared floor, which cannot run
