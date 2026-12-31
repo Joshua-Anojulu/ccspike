@@ -249,6 +249,29 @@ describe('every ranking is printed with the share that says whether to read it',
   });
 });
 
+describe('the footer points at a command the reader has', () => {
+  test('it repeats how the program was invoked, and falls back to the short name', async () => {
+    const root = await tempRoot();
+    await writeTranscript(root, 'warm', [
+      assistant({
+        uuid: 'r1',
+        sessionId: 'warm',
+        at: 60,
+        usage: usage({ output: 10, cacheCreation: 5_000, ephemeral5m: 5_000 }),
+      }),
+    ]);
+    const result = await analyze({ window: window5h, root, top: 10, useHistory: false });
+
+    assert.match(
+      renderCompact(result, { command: 'node dist/cli.js' }),
+      /node dist\/cli\.js --full for per-request detail/,
+    );
+    // Without npm link there is no `ccspike` on the path, so naming it to
+    // somebody running from a clone sends them to a command they do not have.
+    assert.match(renderCompact(result), /ccspike --full for per-request detail/);
+  });
+});
+
 describe('counted things are counted in English', () => {
   test('one lineage hop is a hop, not hops', async () => {
     const root = await tempRoot();

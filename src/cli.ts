@@ -15,6 +15,7 @@ import {
   releaseLock,
   writeSnapshot,
 } from './cache.ts';
+import path from 'node:path';
 import { configDir } from './discover.ts';
 import type { AnalysisWindow } from './types.ts';
 
@@ -233,8 +234,24 @@ async function main(): Promise<void> {
   } else if (args.full) {
     process.stdout.write(renderReport(result, { top: args.top }));
   } else {
-    process.stdout.write(renderCompact(result));
+    process.stdout.write(renderCompact(result, { command: invocation() }));
   }
+}
+
+/**
+ * How to spell this program in the line that points at `--full`.
+ *
+ * Printing `ccspike` to somebody who ran `node dist/cli.js` from a clone names
+ * a command they do not have, since the package is not on npm and the short
+ * name arrives only with `npm link`. A long path is noise, so it falls back.
+ */
+function invocation(): string {
+  const script = process.argv[1];
+  if (!script) return 'ccspike';
+  const name = path.basename(script);
+  if (name !== 'cli.js' && name !== 'cli.ts') return name;
+  const rel = path.relative(process.cwd(), script);
+  return rel && !rel.startsWith('..') && rel.length <= 40 ? `node ${rel}` : 'ccspike';
 }
 
 /**

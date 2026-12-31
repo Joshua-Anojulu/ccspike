@@ -318,7 +318,8 @@ function renderDiagnostics(result: AnalysisResult): string[] {
  *
  * Nothing is hidden — every number remains in --full and --json.
  */
-export function renderCompact(result: AnalysisResult): string {
+export function renderCompact(result: AnalysisResult, opts: { command?: string } = {}): string {
+  const command = opts.command ?? 'ccspike';
   const out: string[] = [];
   const cc = result.totals.cacheCreation.total;
   const hours = (result.window.until - result.window.since) / 3_600_000;
@@ -405,7 +406,7 @@ export function renderCompact(result: AnalysisResult): string {
   if (notable.length > 0) {
     out.push(c.yellow(`  ${notable.length} diagnostic${notable.length === 1 ? '' : 's'}`) + c.dim(' — see --full'));
   }
-  out.push(c.dim('  ccspike --full for per-request detail'));
+  out.push(c.dim(`  ${command} --full for per-request detail`));
   out.push('');
 
   return out.join('\n');
