@@ -154,8 +154,8 @@ a token count.
 | `--full` | The detailed report: every category ranked, plus diagnostics. |
 | `--status` | One line, for a status bar. Cached, see below. |
 | `--since <when>` | Window start, inclusive. ISO timestamp or relative (`5h`, `90m`, `2d`). |
-| `--until <when>` | Window end, exclusive. Default: now. |
-| `--top <n>` | Requests ranked per category, with `--full`. Default: 10. |
+| `--until <when>` | Window end, exclusive. ISO timestamp or relative. Default: now. |
+| `--top <n>` | Requests ranked per category. Default: 10. |
 | `--json` | Machine-readable output instead of the terminal report. |
 | `--no-prompts` | Redact prompt text and tab titles from `--json`. |
 | `--no-history` | Skip `~/.claude/history.jsonl` prompt correlation. |
@@ -200,13 +200,13 @@ At width 0 the command prints nothing at all. In a real session the id arrives o
 flag is not needed.
 
 An analysis grows with the transcripts, and it is never cheap enough to repeat on every render. On
-a shared two-core Linux box: 0.3 s over the 3.5 MB demo corpus, and 3 to 5 s over a 99 MB one of
-29,380 lines, which `node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you want
-to time it yourself. So `--status` serves a cached snapshot and only one process recomputes when it
-expires: against that 99 MB corpus the status line costs 4.0 s cold and 0.15 s warm, and most of the
-warm figure is Node starting up. With many tabs open that matters: a cold cache would otherwise
-start one analysis per tab at the same moment. The cache lives in the OS temp directory, never in
-the Claude config directory, which stays read-only.
+a shared two-core Linux box: about 0.3 s over the 3.5 MB demo corpus, and 3 to 5 s over a 99 MB one
+of 29,380 lines, which `node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you
+want to time it yourself. So `--status` serves a cached snapshot and only one process recomputes
+when it expires: over that 99 MB corpus the status line costs 2 to 4 s cold and under 0.2 s warm,
+and most of the warm figure is Node starting up. With many tabs open that matters: a cold cache
+would otherwise start one analysis per tab at the same moment. The cache lives in the OS temp
+directory, never in the Claude config directory, which stays read-only.
 
 **Already have a status line?** Claude Code allows one command, so compose instead of replacing. The
 wrapper runs yours first, measures how many columns it used, and hands ccspike the remainder:
@@ -248,7 +248,7 @@ npm install
 npm test        # 82 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
                 # totals, what the report says, status-line widths, and an on-disk run
                 # over a temporary config dir
-npm run typecheck
+npm run typecheck   # src and tests: Node strips the types in test/ without checking them
 npm run build
 ```
 

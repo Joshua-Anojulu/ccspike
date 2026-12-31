@@ -35,8 +35,8 @@ OPTIONS
   --full             The detailed report: every category ranked, plus diagnostics.
   --status           One line, for a status bar. Cached; see STATUS LINE below.
   --since <when>     Window start, inclusive. ISO timestamp or relative ("5h", "90m", "2d").
-  --until <when>     Window end, exclusive. ISO timestamp. Default: now.
-  --top <n>          Requests to rank per category, with --full. Default: 10.
+  --until <when>     Window end, exclusive. ISO timestamp or relative. Default: now.
+  --top <n>          Requests to rank per category. Default: 10.
   --json             Emit JSON instead of the terminal report.
   --no-prompts       Redact prompt text and tab titles from --json output.
   --no-history       Skip ~/.claude/history.jsonl prompt correlation.

@@ -1,0 +1,14 @@
+{
+  // `npm run typecheck`. The build config compiles src/ into dist/ and has to
+  // exclude the tests; this one checks the tests too. Node's --experimental-
+  // strip-types removes the annotations in test/*.ts without looking at them,
+  // so without this nothing ever checks them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  // The build config excludes test/, and exclude is inherited through extends.
+  "exclude": ["node_modules", "dist"]
+}
