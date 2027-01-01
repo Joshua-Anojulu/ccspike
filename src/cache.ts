@@ -6,16 +6,51 @@ import type { StatusSnapshot } from './report.ts';
 /**
  * Status-line cache.
  *
- * A full run takes ~1.1s over ~30k lines, which is fine on demand and far too
+ * A full run over ~30k lines takes most of a second, which is fine on demand and far too
  * slow to repeat on every status-line render. So `--status` serves a cached
  * snapshot and recomputes only when it goes stale.
  *
  * The cache lives in the OS temp directory and NEVER inside the Claude config
  * directory: ccspike is strictly read-only against `~/.claude`, and a cache
  * file written there would break that guarantee for a convenience feature.
+ *
+ * It holds tab titles, so only its owner may read it, and a snapshot that nobody has renewed
+ * for a day goes. On Linux /tmp is shared, so every user has a folder of their own. Otherwise
+ * the second one could not write, and would never see a status line.
  */
 export function cacheDir(): string {
-  return path.join(os.tmpdir(), 'ccspike');
+  const user = process.getuid?.();
+  return path.join(os.tmpdir(), user === undefined ? 'ccspike' : `ccspike-${user}`);
+}
+const PRIVATE_DIR = 0o700;
+const PRIVATE_FILE = 0o600;
+const DAY = 86_400_000;
+
+async function privateDir(): Promise<void> {
+  await fs.mkdir(cacheDir(), { recursive: true, mode: PRIVATE_DIR });
+  // mkdir leaves a folder alone that is there already, also one that everybody can look into
+  await fs.chmod(cacheDir(), PRIVATE_DIR);
+}
+
+async function dropOldSnapshots(now: number): Promise<void> {
+  for (const name of await fs.readdir(cacheDir())) {
+    const file = path.join(cacheDir(), name);
+    if (name.startsWith('status-') && now - (await fs.stat(file)).mtimeMs > DAY) await fs.rm(file);
+  }
+}
+
+/**
+ * The first version had one folder for everybody and let everybody read it. What this user left there
+ * goes, and the folder too once it is empty.
+ */
+export async function dropSharedSnapshots(user = process.getuid?.()): Promise<void> {
+  const shared = path.join(os.tmpdir(), 'ccspike');
+  if (shared === cacheDir()) return;
+  for (const name of await fs.readdir(shared)) {
+    const file = path.join(shared, name);
+    if (name.startsWith('status-') && (await fs.stat(file)).uid === user) await fs.rm(file);
+  }
+  await fs.rmdir(shared);
 }
 
 function cachePath(key: string): string {
@@ -27,12 +62,13 @@ function lockPath(key: string): string {
 }
 
 /**
- * A cache key per (config root, window length). Two tabs asking for different
- * windows must not read each other's snapshot.
+ * A cache key per config root and window. The window goes in as it was asked for, because
+ * "the last five hours" is the same question a minute later, and two fixed windows of the
+ * same length are not. A snapshot with titles must not answer a request without them.
  */
-export function cacheKey(root: string, windowMs: number): string {
+export function cacheKey(root: string, since = '', until = '', prompts = true): string {
   let h = 0;
-  const s = `${root}|${windowMs}`;
+  const s = JSON.stringify([root, since, until, prompts]);
   for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
 }
@@ -50,13 +86,15 @@ export async function readSnapshot(key: string): Promise<StatusSnapshot | null> 
 
 export async function writeSnapshot(key: string, snap: StatusSnapshot): Promise<void> {
   try {
-    await fs.mkdir(cacheDir(), { recursive: true });
+    await privateDir();
     // Write-then-rename so a concurrent reader never sees a half-written file.
     const tmp = `${cachePath(key)}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(snap), 'utf8');
+    await fs.writeFile(tmp, JSON.stringify(snap), { mode: PRIVATE_FILE });
     await fs.rename(tmp, cachePath(key));
+    await dropOldSnapshots(Date.now());
+    await dropSharedSnapshots();
   } catch {
-    // A cache failure must never break the status line.
+    // A cache failure must never break the status line. Mostly there is no shared folder to clear.
   }
 }
 
@@ -64,7 +102,7 @@ export async function writeSnapshot(key: string, snap: StatusSnapshot): Promise<
  * Try to become the one process that recomputes.
  *
  * With 15–17 tabs rendering status lines, a cold or expired cache would
- * otherwise start seventeen simultaneous 1.1s analyses. The winner recomputes;
+ * otherwise start seventeen analyses at the same moment. The winner recomputes;
  * everyone else serves the stale snapshot for one cycle, which is the right
  * trade for a number that is already a rolling window.
  *
@@ -74,7 +112,7 @@ export async function writeSnapshot(key: string, snap: StatusSnapshot): Promise<
 export async function acquireLock(key: string, staleMs = 15_000): Promise<boolean> {
   const p = lockPath(key);
   try {
-    await fs.mkdir(cacheDir(), { recursive: true });
+    await privateDir();
     await fs.writeFile(p, String(Date.now()), { flag: 'wx' });
     return true;
   } catch {

@@ -1,11 +1,14 @@
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { renderStatusLine, type StatusSnapshot } from '../src/report.ts';
 import {
   acquireLock,
   cacheDir,
   cacheKey,
+  dropSharedSnapshots,
   isFresh,
   readSnapshot,
   releaseLock,
@@ -141,9 +144,9 @@ describe('status cache', () => {
   });
 
   test('keys differ by config root and by window length', () => {
-    assert.notEqual(cacheKey('/a', 5), cacheKey('/b', 5));
-    assert.notEqual(cacheKey('/a', 5), cacheKey('/a', 24));
-    assert.equal(cacheKey('/a', 5), cacheKey('/a', 5), 'and are stable');
+    assert.notEqual(cacheKey('/a', '5h'), cacheKey('/b', '5h'));
+    assert.notEqual(cacheKey('/a', '5h'), cacheKey('/a', '24h'));
+    assert.equal(cacheKey('/a', '5h'), cacheKey('/a', '5h'), 'and are stable');
   });
 
   test('freshness respects the TTL', () => {
@@ -154,7 +157,7 @@ describe('status cache', () => {
   });
 
   test('a snapshot round-trips through disk', async () => {
-    const k = cacheKey('/roundtrip', 5);
+    const k = cacheKey('/roundtrip', '5h');
     keys.push(k);
     await writeSnapshot(k, snap());
     const back = await readSnapshot(k);
@@ -163,15 +166,33 @@ describe('status cache', () => {
   });
 
   test('a corrupt cache file reads as a miss rather than throwing', async () => {
-    const k = cacheKey('/corrupt', 5);
+    const k = cacheKey('/corrupt', '5h');
     keys.push(k);
     await fs.mkdir(cacheDir(), { recursive: true });
     await fs.writeFile(`${cacheDir()}/status-${k}.json`, '{ not json', 'utf8');
     assert.equal(await readSnapshot(k), null);
   });
 
+  test('leaves the snapshots of other users of the computer alone', { skip: process.platform === 'win32' }, async () => {
+    const was = process.env.TMPDIR;
+    const own = await fs.mkdtemp(path.join(os.tmpdir(), 'ccspike-shared-'));
+    try {
+      process.env.TMPDIR = own;
+      await fs.mkdir(path.join(own, 'ccspike'));
+      await fs.writeFile(path.join(own, 'ccspike', 'status-1abc.json'), '{}');
+      await assert.rejects(dropSharedSnapshots(process.getuid!() + 1), { code: 'ENOTEMPTY' });
+      assert.deepEqual(await fs.readdir(path.join(own, 'ccspike')), ['status-1abc.json']);
+      await dropSharedSnapshots();
+      assert.deepEqual(await fs.readdir(own), []);
+    } finally {
+      if (was === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = was;
+      await fs.rm(own, { recursive: true, force: true });
+    }
+  });
+
   test('only one process wins the lock — 17 tabs must not all recompute', async () => {
-    const k = cacheKey('/herd', 5);
+    const k = cacheKey('/herd', '5h');
     keys.push(k);
     await releaseLock(k);
     const results = await Promise.all(Array.from({ length: 17 }, () => acquireLock(k)));
@@ -182,7 +203,7 @@ describe('status cache', () => {
   });
 
   test('a stale lock from a crashed process is reclaimed', async () => {
-    const k = cacheKey('/stale', 5);
+    const k = cacheKey('/stale', '5h');
     keys.push(k);
     await releaseLock(k);
     assert.equal(await acquireLock(k), true, 'first acquire wins');

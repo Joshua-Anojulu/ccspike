@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyIndex, indexEntry } from '../src/parse.ts';
 import { mergeRequests, reconcileBuckets, selectCanonicalText } from '../src/merge.ts';
-import { assistant, usage } from './fixtures.ts';
+import { assistant, usage, T0 } from './fixtures.ts';
 
 function indexAll(entries: Record<string, unknown>[], sessionId = 'sess-a') {
   const ix = emptyIndex();
@@ -42,12 +42,34 @@ describe('dedupe and merge', () => {
   test('timestamps retain first and last, never an average', () => {
     const S = 'sess-a';
     const u = usage({ output: 10 });
-    const ix = indexAll([
-      assistant({ uuid: 'm1', sessionId: S, requestId: 'req_1', usage: u, at: 0 }),
-      assistant({ uuid: 'm2', sessionId: S, requestId: 'req_1', usage: u, at: 100 }),
+    // and not the first and last line of the file, which can be out of order
+    for (const [a, b] of [[0, 100], [100, 0]] as const) {
+      const ix = indexAll([
+        assistant({ uuid: 'm1', sessionId: S, requestId: 'req_1', usage: u, at: a }),
+        assistant({ uuid: 'm2', sessionId: S, requestId: 'req_1', usage: u, at: b }),
+      ]);
+      const r = mergeRequests(ix.usageEntries).requests[0]!;
+      assert.deepEqual([r.firstTimestamp, r.lastTimestamp], [T0, T0 + 100_000]);
+    }
+  });
+
+  test('members that disagree on why they stopped, or on the text, lose that and keep the usage', () => {
+    const member = (uuid: string, more: Partial<Parameters<typeof assistant>[0]>) =>
+      assistant({ uuid, sessionId: 'sess-a', requestId: 'req_1', usage: usage({ output: 10 }), ...more });
+    const merged = (...members: Record<string, unknown>[]) => {
+      const { requests, diagnostics } = mergeRequests(indexAll(members).usageEntries);
+      assert.equal(requests.length, 1);
+      assert.deepEqual([requests[0]!.counts.output, requests[0]!.accounting], [10, 'included']);
+      return { stopReason: requests[0]!.stopReason, codes: diagnostics.map((d) => d.code) };
+    };
+    assert.deepEqual(merged(member('m1', { stopReason: 'tool_use' }), member('m2', { stopReason: 'end_turn' })), {
+      stopReason: null,
+      codes: ['stop-reason-disagreement'],
+    });
+    assert.deepEqual(merged(member('m1', { text: 'Hello' }), member('m2', { text: 'Hello there' })).codes, []);
+    assert.deepEqual(merged(member('m1', { text: 'Hello' }), member('m2', { text: 'Goodbye' })).codes, [
+      'content-variant-incompatible',
     ]);
-    const r = mergeRequests(ix.usageEntries).requests[0]!;
-    assert.equal(r.lastTimestamp! - r.firstTimestamp!, 100_000);
   });
 
   test('a usage conflict is diagnosed and EXCLUDED from accounting, never resolved silently', () => {

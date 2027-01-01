@@ -43,9 +43,8 @@ node dist/cli.js --full             # every category ranked, plus diagnostics
 
 It is not on npm, so `npx ccspike` does not work yet.
 
-**The short `ccspike` command is broken on Linux.** `npm link` installs it, but then it prints nothing:
-the program only starts when it was called as `cli.js`, and npm links it under another name. macOS links
-it the same way. Until that is fixed, use `node /path/to/ccspike/dist/cli.js`, as in the examples here.
+`npm link` after the build gives you the short `ccspike` command, which is what the status line and the
+skill below expect.
 
 Nothing to look at? If the window is empty the report names the directory it read and says what it
 found there, so you can tell a quiet afternoon from a config directory that is not where ccspike
@@ -166,7 +165,7 @@ a token count.
 | `--until <when>` | Window end, exclusive. ISO timestamp or relative. Default: now. |
 | `--top <n>` | Requests ranked per category. Default: 10. |
 | `--json` | Machine-readable output instead of the terminal report. |
-| `--no-prompts` | Redact prompt text and tab titles from `--json`. |
+| `--no-prompts` | Leave prompts, tab titles and local paths out of any output. |
 | `--no-history` | Skip `~/.claude/history.jsonl` prompt correlation. |
 | `--config-dir <p>` | Override the config directory (else `CLAUDE_CONFIG_DIR`, else `~/.claude`). |
 | `--session <id>` | Which tab counts as "here" for `--status`. Usually read from stdin. |
@@ -179,20 +178,19 @@ Leaving a session to find out which session is expensive is a poor trade, so the
 stay inside it.
 
 **A `/ccspike` skill.** Copy `skill/ccspike/` into `~/.claude/skills/`. Then `/ccspike` prints the
-compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens the window. It calls the
-short command, so on Linux and macOS first put the full path from above into its `SKILL.md`.
+compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens the window.
 
 **A status line.** Add to `~/.claude/settings.json`:
 
 ```json
-"statusLine": { "type": "command", "command": "node /path/to/ccspike/dist/cli.js --status" }
+"statusLine": { "type": "command", "command": "ccspike --status" }
 ```
 
 Claude Code passes the session id on stdin, so each tab reports its own share. The line is assembled
 from clauses in priority order and gives up the least useful one first: the window total is dropped
 first (whatever status line you already run probably shows it), then your own tab's share, and last
-*which tab has the most*. In very few columns it prints whichever clause still fits. Standing in the config-parser tab of the pinned demo corpus, with the
-width changed for each of the four lines below:
+*which tab has the most*. In very few columns it prints whichever clause still fits. Standing in the
+config-parser tab of the pinned demo corpus, with the width changed for each of the four lines below:
 
 ```bash
 node dist/cli.js --config-dir /tmp/ccspike-demo \
@@ -226,7 +224,7 @@ characters and a few emoji take two columns and count as one, so with those the 
 ```json
 "statusLine": {
   "type": "command",
-  "command": "CCSPIKE_STATUS_COMMAND='node /path/to/ccspike/dist/cli.js --status' node /path/to/ccspike/statusline/compose.mjs \"<your existing command>\""
+  "command": "node /path/to/ccspike/statusline/compose.mjs \"<your existing command>\""
 }
 ```
 
@@ -237,17 +235,21 @@ stderr, ccspike's segment still renders.
 ## Privacy
 
 Transcripts hold your full prompts and generated tab titles. Every report carries prompt excerpts and
-titles. `--no-prompts` takes them out of `--json` and only there: the two terminal reports ignore it. So
-share `--json --no-prompts`, and never a terminal report. No real transcript is committed to this
-repository, a CI job fails if a `.jsonl` file is, and every fixture is synthetic.
+titles, and one about an empty window says where it looked, so use `--no-prompts` before sharing output
+anywhere. The numbers stay. A tab is then called by the start of its session id, and in the JSON its
+title reads `[redacted 35 chars]`. No real transcript is committed to this repository, and every fixture
+is synthetic. A CI job fails if a `.jsonl` file is committed, or a file with one of the names in it that
+the lines of a transcript have. The reports and the status line aren't recognised, so mind what you paste.
 
 ccspike only reads `~/.claude`. It never modifies, rotates or prunes transcript files. A transcript tree
 hashed before and after a run of the compact report, the full report and the status line had the same
 contents and the same modification times.
 
-The status line does write something: a snapshot in a `ccspike` folder in the temp directory, with
-session ids, tab titles and token counts. A tab without a title is stored with the start of its
-prompt, at most 60 characters. Other users of the computer can read that file, and nothing deletes it.
+The status line does write something: a snapshot in a folder of its own in the temp directory, with
+session ids, tab titles and token counts. A tab without a title is stored with the start of its prompt,
+at most 60 characters. Only you can read that folder. There is one snapshot for each window you ask for,
+and another one for it with `--no-prompts`. One that hasn't been renewed for a day is deleted with the next
+that is written. So is what an older version left where everybody could read it.
 
 ## Not in v1
 
@@ -261,18 +263,18 @@ block and makes no billing claim of any kind.
 
 ```bash
 npm install
-npm test        # 83 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
-                # totals, what the report says, status-line widths, and an on-disk run
-                # over a temporary config dir
+npm test        # 105 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
+                # totals, what the report says, status-line widths, an on-disk run over a
+                # temporary config dir, and the program itself on the demo corpus
 npm run typecheck   # src and tests: Node strips the types in test/ without checking them
 npm run build
 ```
 
 The tests notice when the accounting breaks. Dropping the `(sessionId, requestId)` dedupe key, so that
-every line counts as its own request, fails 11 of them. Making the window boundary inclusive at the end
-fails 1, and dropping the explanation an empty window prints fails 5. They don't notice everything: of 45
-planted mistakes they missed 23, and the type check caught one of those. Most of what slips through is in
-the command line, the status line's cache, `--no-prompts` and the tables.
+every line counts as its own request, fails 18 of them. Making the window boundary inclusive at the end
+fails 1, and dropping the explanation an empty window prints fails 6. Of 45 planted mistakes an earlier
+version of them missed 23. With tests added for those they notice 44, and the type check finds the last
+one. A new kind of mistake can still slip through.
 
 CI runs on every push to `master` and every pull request: the tests on Linux, macOS and Windows against Node 22 and
 24, a build and run of the shipped JavaScript on Node 20.11 (the declared floor, which cannot run

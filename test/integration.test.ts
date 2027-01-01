@@ -70,8 +70,11 @@ before(async () => {
 
   const S2 = 'session-two';
   const s2Body =
+    jsonl([userPrompt({ uuid: 'q1', sessionId: S2, at: 0, text: 'a different tab entirely' })]) +
+    // Half a line in the middle, as a crash leaves it in a session that is resumed later.
+    // It must be counted and skipped, and what follows it must still be read.
+    '{ this is not json\n' +
     jsonl([
-      userPrompt({ uuid: 'q1', sessionId: S2, at: 0, text: 'a different tab entirely' }),
       assistant({
         uuid: 's1',
         parentUuid: 'q1',
@@ -80,10 +83,7 @@ before(async () => {
         at: 10,
         usage: usage({ output: 25, cacheCreation: 1000, ephemeral1h: 1000 }),
       }),
-    ]) +
-    // A deliberately malformed line, as a truncated tail write would leave.
-    // It must be counted and skipped, never thrown on.
-    '{ this is not json\n';
+    ]);
   await fs.writeFile(path.join(projB, `${S2}.jsonl`), s2Body, 'utf8');
 
   // A file that is not a transcript must be ignored entirely.
@@ -115,12 +115,32 @@ describe('on-disk integration', () => {
     assert.equal(result.totals.output.total, 100 + 50 + 25);
     assert.equal(result.totals.cacheRead.total, 1000 + 2000);
     assert.equal(result.totals.input.total, 2 + 3);
+    assert.deepEqual(result.bucketSummary, { ephemeral5m: 9000, ephemeral1h: 5000 + 1000, unclassified: 0, overflow: 0 });
+  });
+
+  test('a request with two sets of numbers counts for no tab either', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccspike-conflict-'));
+    try {
+      await fs.mkdir(path.join(dir, 'projects', 'p'), { recursive: true });
+      const line = (uuid: string, requestId: string, cacheCreation: number) =>
+        assistant({ uuid, sessionId: 'tab', requestId, at: 1, usage: usage({ cacheCreation, ephemeral1h: cacheCreation }) });
+      const lines = [line('k1', 'req_fine', 400), line('k2', 'req_torn', 700), line('k3', 'req_torn', 999)];
+      await fs.writeFile(path.join(dir, 'projects', 'p', 'tab.jsonl'), jsonl(lines), 'utf8');
+      const result = await analyze({ window: wideWindow, root: dir, top: 10, useHistory: false });
+      assert.deepEqual(
+        result.perTab.map((t) => [t.sessionId, t.requestCount, t.counts.cacheCreation]),
+        [['tab', 1, 400]],
+      );
+      assert.equal(result.totals.cacheCreation.total, 400);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('a malformed line is counted, not fatal', async () => {
     const result = await analyze({ window: wideWindow, root, top: 10, useHistory: false });
-    assert.ok(result.stats.unparseableLines >= 1, 'the bad line is reported');
-    assert.equal(result.stats.requestsInWindow, 3, 'and does not take down the run');
+    assert.equal(result.stats.unparseableLines, 1, 'the bad line is reported');
+    assert.equal(result.stats.requestsInWindow, 3, 'and the request behind it is still read');
   });
 
   test('tab identity uses ai-title where present and the first prompt otherwise', async () => {
@@ -141,6 +161,30 @@ describe('on-disk integration', () => {
     assert.ok(t, 'transition resolves across the attachment');
     assert.equal(t!.fromLogicalId, req1.id);
     assert.equal(result.contexts.get(req2.id)?.ancestorToolUses[0]?.name, 'Read');
+  });
+
+  test('the prompt history helps out only within its own tab', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ccspike-history-'));
+    try {
+      await fs.mkdir(path.join(dir, 'projects', 'p'), { recursive: true });
+      const u = usage({ input: 1, output: 1, cacheRead: 1, cacheCreation: 100, ephemeral1h: 100 });
+      const orphan = assistant({ uuid: 'o1', sessionId: 'mine', requestId: 'req_o', at: 60, usage: u });
+      await fs.writeFile(path.join(dir, 'projects', 'p', 'mine.jsonl'), jsonl([orphan]), 'utf8');
+      const typed = (sessionId: string, at: number, display: string) => ({ sessionId, timestamp: T0 + at * 1000, display });
+      await fs.writeFile(
+        path.join(dir, 'history.jsonl'),
+        jsonl([typed('mine', 10, 'my own prompt'), typed('another', 55, 'nearer, but from another tab'), typed('mine', 70, 'typed later')]),
+        'utf8',
+      );
+      const ask = async (useHistory: boolean) => {
+        const result = await analyze({ window: wideWindow, root: dir, top: 10, useHistory });
+        return result.contexts.get(result.requests[0]!.id)?.prompt;
+      };
+      assert.deepEqual(await ask(true), { text: 'my own prompt', source: 'history', hops: null });
+      assert.equal(await ask(false), undefined);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test('the window excludes out-of-range requests, exclusive at the end', async () => {

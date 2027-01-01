@@ -114,13 +114,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: No .jsonl may ever be committed
-        run: |
-          if git ls-files | grep -E '\.jsonl$'; then
-            echo "::error::A .jsonl file is committed. Transcripts contain real prompts and tab titles."
-            exit 1
-          fi
-          echo "ok — no transcripts in the tree"
+      - name: No transcript may ever be committed
+        run: bash scripts/no-transcripts.sh
 
       - name: PLAN.md provenance hash must survive checkout
         run: |
@@ -132,7 +127,7 @@ jobs:
           const recorded=(fm.match(/final_body_sha256:\s*([0-9a-f]{64})/)||[])[1];
           const body=raw.slice(fm.length);
           const got=crypto.createHash('sha256').update(body,'utf8').digest('hex');
-          if(!recorded){console.log('no recorded hash; skipping');process.exit(0)}
+          if(!recorded){console.error('::error::PLAN.md no longer records a hash.');process.exit(1)}
           if(got!==recorded){
             console.error('::error::PLAN.md body hash mismatch. Recorded '+recorded+' but got '+got+' (CRLF conversion?)');
             process.exit(1);

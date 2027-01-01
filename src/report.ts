@@ -78,7 +78,7 @@ export function spikeShare(result: AnalysisResult, cat: Category): number {
  */
 export const SPIKE_SHARE = 0.1;
 
-export function renderReport(result: AnalysisResult, opts: { top: number }): string {
+export function renderReport(result: AnalysisResult, opts: { top: number; titles?: boolean }): string {
   const out: string[] = [];
   const w = result.window;
 
@@ -181,7 +181,11 @@ export function renderReport(result: AnalysisResult, opts: { top: number }): str
   if (result.perTab.length > 0) {
     out.push(c.bold('  PER TAB'));
     out.push(
-      c.dim('  Tab identity comes from the generated ai-title, not cwd — every tab shares one cwd.'),
+      c.dim(
+        opts.titles === false
+          ? '  Tabs are named by the start of their session id, because --no-prompts hides the titles.'
+          : '  Tabs are named by the title Claude Code generates, not by folder: several can share one.',
+      ),
     );
     out.push('');
     const sorted = [...result.perTab].sort(
@@ -692,6 +696,23 @@ function serializeRequest(
           suppressed: ctx.suppressed,
         }
       : null,
+  };
+}
+
+/**
+ * The same result for a report that somebody else will read. Prompts go, titles and local paths
+ * become something that says nothing, and the numbers stay. Tabs keep telling themselves apart.
+ */
+export function withoutPrompts(result: AnalysisResult): AnalysisResult {
+  const name = (sessionId: string) => `tab ${sessionId.slice(0, 8)}`;
+  return {
+    ...result,
+    corpus: result.corpus && { ...result.corpus, root: '(path hidden)', projects: '(path hidden)' },
+    perTab: result.perTab.map((t) => ({ ...t, title: name(t.sessionId), titleSource: 'ai-title' })),
+    tabs: new Map(
+      [...result.tabs].map(([id, t]) => [id, { ...t, title: name(id), source: 'ai-title' as const }]),
+    ),
+    contexts: new Map([...result.contexts].map(([id, { prompt: _, ...rest }]) => [id, rest])),
   };
 }
 

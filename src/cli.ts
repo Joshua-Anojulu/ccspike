@@ -4,6 +4,7 @@ import {
   renderCompact,
   renderReport,
   renderStatusLine,
+  withoutPrompts,
   toJson,
   toStatusSnapshot,
 } from './report.ts';
@@ -15,7 +16,9 @@ import {
   releaseLock,
   writeSnapshot,
 } from './cache.ts';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { configDir } from './discover.ts';
 import type { AnalysisWindow } from './types.ts';
 
@@ -39,7 +42,7 @@ OPTIONS
   --until <when>     Window end, exclusive. ISO timestamp or relative. Default: now.
   --top <n>          Requests to rank per category. Default: 10.
   --json             Emit JSON instead of the terminal report.
-  --no-prompts       Redact prompt text and tab titles from --json output.
+  --no-prompts       Leave prompts, tab titles and local paths out of any output.
   --no-history       Skip ~/.claude/history.jsonl prompt correlation.
   --config-dir <p>   Override the Claude config directory (else CLAUDE_CONFIG_DIR, else ~/.claude).
   --session <id>     Which tab counts as "here" for --status. Usually read from stdin.
@@ -53,10 +56,10 @@ STATUS LINE
     "statusLine": { "type": "command", "command": "ccspike --status" }
 
   Claude Code passes the session id on stdin, so each tab reports its own share.
-  A full analysis grows with the transcripts: tenths of a second over a few
-  megabytes, seconds over a hundred. Either way it is too slow to repeat on
-  every render, so --status serves a cached snapshot and only one process
-  recomputes when it expires. The cache lives in the OS temp directory, never
+  A full analysis grows with the transcripts: most of a second over a hundred
+  megabytes on an idle computer, longer on a busy one. That is too slow to
+  repeat on every render, so --status serves a cached snapshot and only one
+  process recomputes when it expires. The cache lives in the OS temp directory, never
   in the Claude config directory, which stays strictly read-only.
 
   The line fits whatever width you give it, dropping the window total first,
@@ -162,8 +165,12 @@ export function parseArgs(argv: string[]): Args {
       case '--help':
         args.help = true;
         break;
-      default:
-        throw new Error(`unknown option: ${a}`);
+      default: {
+        // Only its name. Behind a = can stand a folder that is named after a client, and --no-prompts holds here too.
+        const name = a.split('=')[0]!;
+        if (!name.startsWith('-')) throw new Error('there is a word that belongs to no option');
+        throw new Error(`unknown option: ${name}${name === a ? '' : ' (put a space before a value, not a =)'}`);
+      }
     }
   }
   return args;
@@ -222,19 +229,22 @@ async function main(): Promise<void> {
     return;
   }
 
-  const result = await analyze({
+  const found = await analyze({
     window,
     root: args.configDir,
     top: args.top,
     useHistory: args.history,
   });
+  // --json redacts field by field, so that a reader can see that something was there.
+  const result = args.prompts || args.json ? found : withoutPrompts(found);
 
   if (args.json) {
     process.stdout.write(`${JSON.stringify(toJson(result, { includePrompts: args.prompts }), null, 2)}\n`);
   } else if (args.full) {
-    process.stdout.write(renderReport(result, { top: args.top }));
+    process.stdout.write(renderReport(result, { top: args.top, titles: args.prompts }));
   } else {
-    process.stdout.write(renderCompact(result, { command: invocation() }));
+    // From a clone the command names a folder, and a folder can be named after a client.
+    process.stdout.write(renderCompact(result, { command: args.prompts ? invocation() : 'ccspike' }));
   }
 }
 
@@ -262,7 +272,7 @@ function invocation(): string {
  */
 async function statusLine(args: Args, window: AnalysisWindow): Promise<string> {
   const root = args.configDir ?? configDir();
-  const key = cacheKey(root, window.until - window.since);
+  const key = cacheKey(root, args.since, args.until, args.prompts);
   const sessionId = args.session ?? (await readSessionIdFromStdin());
   const width = resolveStatusWidth(args);
   const now = Date.now();
@@ -289,7 +299,7 @@ async function statusLine(args: Args, window: AnalysisWindow): Promise<string> {
         // slowest optional step, so the status path skips it.
         useHistory: false,
       });
-      const snap = toStatusSnapshot(result, Date.now());
+      const snap = toStatusSnapshot(args.prompts ? result : withoutPrompts(result), Date.now());
       await writeSnapshot(key, snap);
       return renderStatusLine(snap, sessionId, width);
     } finally {
@@ -332,6 +342,7 @@ async function readSessionIdFromStdin(): Promise<string | null> {
       if (done) return;
       done = true;
       process.stdin.removeAllListeners('data');
+      process.stdin.destroy(); // a caller that keeps its end open would keep this process alive
       resolve(buf);
     };
     const timer = setTimeout(finish, 200);
@@ -361,13 +372,34 @@ async function readSessionIdFromStdin(): Promise<string | null> {
   }
 }
 
-const invokedDirectly =
-  process.argv[1] !== undefined &&
-  (process.argv[1].endsWith('cli.ts') || process.argv[1].endsWith('cli.js'));
+/**
+ * Whether this file is the program, or was only imported by a test.
+ *
+ * The path Node was started with can be a link: `npm link` and `npm install -g` put
+ * `ccspike` on the PATH that way on Linux and macOS. So compare where it leads, not its name.
+ */
+function invokedDirectly(): boolean {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (invokedDirectly) {
+/**
+ * What to say about an error nobody expected. Under --no-prompts only its kind: the message of a
+ * file that can't be read has its path in it, and the name of a folder can be a client's.
+ */
+function unexpected(err: unknown): string {
+  const e = err as NodeJS.ErrnoException;
+  if (!process.argv.includes('--no-prompts')) return e.stack ?? String(err);
+  return `${e.code ?? e.name ?? 'an error'} (run it without --no-prompts to see where)`;
+}
+
+if (invokedDirectly()) {
   main().catch((err) => {
-    process.stderr.write(`ccspike: ${(err as Error).stack ?? String(err)}\n`);
+    process.stderr.write(`ccspike: ${unexpected(err)}\n`);
     process.exitCode = 1;
   });
 }
