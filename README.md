@@ -2,8 +2,8 @@
 
 **Which of your Claude Code tabs used so much just now?** Claude Code is an AI that writes code in a
 terminal. With several tabs of it open the usage can jump, and nothing says which tab it was. ccspike
-looks it up in the records that Claude Code keeps on your computer anyway, and names the tab and the
-one request.
+looks it up in the records that Claude Code keeps on your computer anyway. It names the tab, and the
+single request to the AI that used the most.
 
 It works offline, changes none of Claude Code's files, and can look back at a jump from before you
 installed it.
@@ -18,14 +18,14 @@ the note "3 hops, 1.4m from its ancestor". The last lines say raw input, output 
 diffuse and that ranking them is not informative, and that one diagnostic is waiting in the full
 report.](docs/report.png)
 
-*Its real output, on made-up records, so that no private prompt is in the picture. One tab out of five
-has 46% of it, and a single request in that tab 18%.*
+*Its real output, on made-up records, so that no private prompt is in the picture.*
 
 Claude Code counts four kinds of tokens, which are pieces of text. Here three of them come evenly, a
-little with every request. The fourth is *cache creation*: text that Claude reads for the first time
-and keeps for the next request. That one jumps. A single request can have hundreds of times as much of
-it as the ones before and after. So the short report ranks the tabs by it, and says of the other three
-that a ranking would tell you nothing.
+little with every request. The fourth is *cache creation*: text that Claude puts into storage while
+reading it, so that the next request can pick it up from there. That one jumps, because one request
+can store hundreds of times as much as an ordinary one. In the picture one tab out of five has 46% of
+it, and a single request in that tab 18%. So the short report ranks the tabs by it, and says of the
+other three kinds that a ranking would tell you nothing.
 
 What ccspike doesn't know is how Anthropic turns tokens into the percentage of your plan.
 
@@ -78,14 +78,14 @@ output (13.2%) and cache-read (6.6%) were spread thin. The synthetic corpus show
 76.2% for cache-creation, 11.5% for output, 5.7% for cache-read, which `--full` prints beside each
 ranking. That corpus was made up for this tool, so it shows how it works and is no second piece of evidence.
 
-**Concentration also depends on the window, and in a direction nothing guarantees.** On the
+**Concentration also depends on the window, and not always the same way.** On the
 synthetic corpus the top ten are 76.2% of the five-hour window and 17.2% of its last hour, because
 most of the heavy requests sit further back. Swap `--since 2026-12-31T15:00:00Z` into the second
 command above and the same corpus answers `top 10 requests 17%, nothing stands out`. On my machine
 the same workload went the other way: 79.4% over five hours, 34.3% over twenty-four. So every
-ranking says how much of its own kind it holds, and a kind whose heaviest request holds less than a
-tenth of it is labelled diffuse, to show whether the ranking is worth acting on before you act
-on it.
+ranking says how much of its own kind it holds. Where the heaviest request holds less than a tenth of
+it, the full report calls the kind diffuse, and the short one does too or says that nothing stands out,
+so you can see whether the ranking is worth acting on before you act on it.
 
 ## Three things it will not do
 
@@ -151,7 +151,8 @@ text turns over 24 hours were harness envelopes that `isMeta` had left unflagged
 carries a matching `sessionId`. With many tabs open, nearness in time alone would regularly attach
 another tab's prompt.
 
-**Units are fixed.** Distance is always a pair, lineage hops and elapsed time. Payload size is
+**Units are fixed.** Distance is a pair, lineage hops and elapsed time, unless a request has no known
+ancestor, and then the report says that. Payload size is
 UTF-8 bytes, never estimated tokens: there is no tokenizer in v1, and no byte count is ever shown as
 a token count.
 
