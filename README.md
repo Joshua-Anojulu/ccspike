@@ -2,9 +2,11 @@
 
 Claude Code is a coding assistant that runs in a terminal. Keep several of its tabs open and the
 usage meter climbs with no sign of which tab is doing it. ccspike reads the records Claude Code
-already keeps on your computer and names the tab, and the one request, that took the biggest share.
+already keeps on your computer. It names the tab, and the one request, that wrote the most into the
+prompt cache, the kind of usage that jumps.
 
-It runs offline, it only reads, and it works on a jump that happened before you installed it.
+It runs offline, it never writes to Claude Code's files, and it works on a jump that happened before
+you installed it.
 
 ![Terminal output on a dark background. The first line reads "ccspike, trailing 5h, 433 requests,
 5 tabs". Under the heading "CACHE-CREATION 3.80M, top 10 requests 76%" five tabs are listed with
@@ -20,8 +22,8 @@ That is the tool's own output, not a drawing of it. The transcripts behind it ar
 by `docs/demo.mjs`, so no private prompt is in the picture, and the two commands under "Try it"
 print it again on any machine, down to the clock times. In that window of 433 requests, the ten
 heaviest hold 76% of all the cache-creation tokens and one request holds 18%. The other three kinds
-of token are spread so evenly that a ranking of them says nothing, and the report says so on its
-last line instead of printing one anyway.
+of token are spread so evenly that a ranking of them says nothing, and the report says so instead of
+printing one anyway.
 
 Cache-creation is the kind that spikes. It counts the text written into the prompt cache, so a
 single request that re-reads a large file can be hundreds of times the size of its neighbours,
@@ -39,8 +41,11 @@ node dist/cli.js                    # your own trailing five hours
 node dist/cli.js --full             # every category ranked, plus diagnostics
 ```
 
-It is not on npm, so `npx ccspike` does not work yet. `npm link` after the build gives you the short
-`ccspike` command, which is what the status line and the skill below expect.
+It is not on npm, so `npx ccspike` does not work yet.
+
+**The short `ccspike` command is broken on Linux.** `npm link` installs it, but then it prints nothing:
+the program only starts when it was called as `cli.js`, and npm links it under another name. macOS links
+it the same way. Until that is fixed, use `node /path/to/ccspike/dist/cli.js`, as in the examples here.
 
 Nothing to look at? If the window is empty the report names the directory it read and says what it
 found there, so you can tell a quiet afternoon from a config directory that is not where ccspike
@@ -64,7 +69,7 @@ I built this because I run fifteen to seventeen Claude Code tabs at once and the
 moves without saying which tab moved it. The figures in this README marked *on my machine* come
 from my own transcripts while I was building the tool. They are not in this repository, and you
 cannot rerun them: transcripts hold full prompts and generated tab titles, so none is committed
-here. Everything else, the picture and every command above, I ran on Linux with Node 22 against the
+here. Everything else, the picture and every command above, was run on Linux with Node 22 against the
 synthetic corpus, and you can run the same.
 
 **Concentration is category-specific.** On my machine, over a five-hour window of 425 requests, ten
@@ -77,7 +82,7 @@ ranking.
 synthetic corpus the top ten are 76.2% of the five-hour window and 17.2% of its last hour, because
 most of the heavy requests sit further back. Swap `--since 2026-12-31T15:00:00Z` into the second
 command above and the same corpus answers `top 10 requests 17%, nothing stands out`. On my machine
-the same workload went the other way: concentrated over five hours, flat over twenty-four. So every
+the same workload went the other way: 79.4% over five hours, 34.3% over twenty-four. So every
 ranking carries its share of the window, and a category whose heaviest request holds less than a
 tenth of it is labelled diffuse, to show whether the ranking is worth acting on before you act
 on it.
@@ -86,10 +91,11 @@ on it.
 
 **It never adds the token categories together.** Raw input, output, cache-read and cache-creation
 are counted separately and do not cost the same, so a sum of them is a number nothing bills on.
-Every total, share and ranking names its category: *"15.0% of window cache-creation"*, never
-*"15.0% of the window"*. There is no total-tokens field anywhere, including in the JSON.
+The detailed report names the category with every share: *"15.0% of window cache-creation"*, never
+*"15.0% of the window"*. In the short report and in the status line a number without a name is
+cache-creation. There is no total-tokens field anywhere, including in the JSON.
 
-**It never claims a cause.** Everything around a request is labelled temporal context. I tested two
+**It never claims a cause.** `--full` and `--json` call what surrounds a request temporal context. I tested two
 plausible causal stories on my machine and both failed: the largest cache-creation event there had
 no preceding tool call (the prompt was 0.5KB) and landed 36 seconds after the previous request,
 which rules out both a large payload and an idle cache expiring. If you want to know *why* a request
@@ -104,8 +110,8 @@ almost nothing but. Calling such a figure an upper bound would have been a claim
 ## How the accounting works
 
 **Requests are logical, not lines.** One request often spans several JSONL lines. They are grouped
-by `(sessionId, requestId)` and merged by explicit per-field rules: `usage` must be identical across
-members, `tool_use` is taken by id, timestamps keep first and last and are never averaged. `uuid` is
+by `(sessionId, requestId)` and merged by explicit per-field rules: the token counts must be identical
+across members, `tool_use` is taken by id, timestamps keep first and last and are never averaged. `uuid` is
 not a fallback key; on my machine 7,571 distinct uuids across 7,829 lines collapsed almost nothing.
 
 **The graph is built over every entry type, then contracted.** On my machine 47% of usage-bearing
@@ -130,8 +136,9 @@ suppressed:
 | incompatible content variants | retained | context suppressed for that request |
 | unresolved or ambiguous lineage | retained | that transition suppressed |
 
-Every category total reports its included, ungrouped and ambiguous counts, so the accounting is
-never quietly incomplete.
+`--full` and `--json` say for every category how many requests were included, ungrouped or ambiguous.
+The short report leaves that out. A line that was cut off while it was being written is left out of the
+totals, and only `--json` counts those.
 
 **Tabs are identified by `ai-title`, not `cwd`.** Concurrent tabs often share one working directory,
 which collapses the whole workload into a single bucket. Claude Code already writes a generated
@@ -170,18 +177,19 @@ Leaving a session to find out which session is expensive is a poor trade, so the
 stay inside it.
 
 **A `/ccspike` skill.** Copy `skill/ccspike/` into `~/.claude/skills/`. Then `/ccspike` prints the
-compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens the window.
+compact view inline, `/ccspike full` the detailed one, and `/ccspike 24h` widens the window. It calls the
+short command, so on Linux and macOS first put the full path from above into its `SKILL.md`.
 
 **A status line.** Add to `~/.claude/settings.json`:
 
 ```json
-"statusLine": { "type": "command", "command": "ccspike --status" }
+"statusLine": { "type": "command", "command": "node /path/to/ccspike/dist/cli.js --status" }
 ```
 
 Claude Code passes the session id on stdin, so each tab reports its own share. The line is assembled
 from clauses in priority order and gives up the least useful one first: the window total goes first
-(whatever status line you already run probably shows it), then your own tab's share, keeping *which
-tab is responsible* longest. Standing in the config-parser tab of the pinned demo corpus, with the
+(whatever status line you already run probably shows it), then your own tab's share, and last *which
+tab is responsible*. In very few columns it prints whichever clause still fits. Standing in the config-parser tab of the pinned demo corpus, with the
 width changed for each of the four lines below:
 
 ```bash
@@ -197,25 +205,26 @@ node dist/cli.js --config-dir /tmp/ccspike-demo \
 --status-width 0
 ```
 
-At width 0 the command prints nothing at all. In a real session the id arrives on stdin and the
+At width 0 the line stays empty. In a real session the id arrives on stdin and the
 flag is not needed.
 
 An analysis grows with the transcripts, and it is never cheap enough to repeat on every render. On
-a shared two-core Linux box: about 0.3 s over the 3.5 MB demo corpus, and 3 to 5 s over a 99 MB one
+a shared two-core Linux box: about 0.3 s over the 3.5 MB demo corpus, and 3 to 6 s over a 99 MB one
 of 29,380 lines, which `node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you
 want to time it yourself. So `--status` serves a cached snapshot and only one process recomputes
 when it expires: over that 99 MB corpus the status line costs 2 to 4 s cold and under 0.2 s warm,
 and most of the warm figure is Node starting up. With many tabs open that matters: a cold cache
-would otherwise start one analysis per tab at the same moment. The cache lives in the OS temp
-directory, never in the Claude config directory, which stays read-only.
+would otherwise start one analysis per tab at the same moment. Until the first one is done, the other
+tabs show an empty line. The cache lives in the OS temp directory, never in the Claude config directory.
 
 **Already have a status line?** Claude Code allows one command, so compose instead of replacing. The
-wrapper runs yours first, measures how many columns it used, and hands ccspike the remainder:
+wrapper runs yours first, counts how many characters it used, and hands ccspike the remainder. Chinese
+characters and most emoji take two columns each, so with those the line can get too long.
 
 ```json
 "statusLine": {
   "type": "command",
-  "command": "node /path/to/ccspike/statusline/compose.mjs \"<your existing command>\""
+  "command": "CCSPIKE_STATUS_COMMAND='node /path/to/ccspike/dist/cli.js --status' node /path/to/ccspike/statusline/compose.mjs \"<your existing command>\""
 }
 ```
 
@@ -225,14 +234,18 @@ stderr, ccspike's segment still renders.
 
 ## Privacy
 
-Transcripts hold your full prompts and generated tab titles. The terminal report shows prompt
-excerpts, and `--json` carries excerpts and titles, so use `--no-prompts` before sharing output
-anywhere. No real transcript is committed to this repository, a CI job fails if one ever is, and
-every fixture is synthetic.
+Transcripts hold your full prompts and generated tab titles. Every report carries prompt excerpts and
+titles. `--no-prompts` takes them out of `--json` and only there: the two terminal reports ignore it. So
+share `--json --no-prompts`, and never a terminal report. No real transcript is committed to this
+repository, a CI job fails if a `.jsonl` file is, and every fixture is synthetic.
 
-ccspike only reads `~/.claude`. It never modifies, rotates or prunes transcript files. I checked
-that by hashing a transcript tree before and after a run of the compact report, the full report and
-the status line: same contents, same modification times.
+ccspike only reads `~/.claude`. It never modifies, rotates or prunes transcript files. A transcript tree
+hashed before and after a run of the compact report, the full report and the status line had the same
+contents and the same modification times.
+
+The status line does write something: a snapshot in a `ccspike` folder in the temp directory, with
+session ids, tab titles and token counts. A tab without a title is stored with the first 60 characters
+of its prompt. Other users of the computer can read that file, and nothing deletes it.
 
 ## Not in v1
 
@@ -246,26 +259,27 @@ block and makes no billing claim of any kind.
 
 ```bash
 npm install
-npm test        # 82 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
+npm test        # 83 tests: parsing, dedupe and contraction, graph, bucket reconciliation,
                 # totals, what the report says, status-line widths, and an on-disk run
                 # over a temporary config dir
 npm run typecheck   # src and tests: Node strips the types in test/ without checking them
 npm run build
 ```
 
-The tests are behavioural, so they notice when something real breaks. I checked that three times
-with planted mistakes: dropping the `(sessionId, requestId)` dedupe key, so that every line counts
-as its own request, fails 11 of them; making the window boundary inclusive at the end fails 1; and
-dropping the explanation an empty window prints fails 5.
+The tests notice when the accounting breaks. Dropping the `(sessionId, requestId)` dedupe key, so that
+every line counts as its own request, fails 11 of them. Making the window boundary inclusive at the end
+fails 1, and dropping the explanation an empty window prints fails 5. They don't notice everything: of 45
+planted mistakes they missed 23, and the type check caught one of those. Most of what slips through is in
+the command line, the status line's cache, `--no-prompts` and the tables.
 
-CI runs on every push and pull request: the tests on Linux, macOS and Windows against Node 22 and
+CI runs on every push to `master` and every pull request: the tests on Linux, macOS and Windows against Node 22 and
 24, a build and run of the shipped JavaScript on Node 20.11 (the declared floor, which cannot run
 the tests because it has no type stripping), smoke runs against an empty and a missing config
 directory, and the privacy check. The workflow has read-only permissions and pinned action
 versions.
 
-`PLAN.md` is the plan I built from and `PLAN-REVIEW-LOG.md` the review rounds behind it, including
-the measurements that killed the feature this tool was originally meant to have.
+`PLAN.md` is the plan behind it and `PLAN-REVIEW-LOG.md` the review rounds, including the argument that
+killed the feature this tool was originally meant to have.
 
 ## License
 
