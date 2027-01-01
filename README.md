@@ -1,12 +1,12 @@
 # ccspike
 
-Claude Code is a coding assistant that runs in a terminal. Keep several of its tabs open and the
-usage meter climbs with no sign of which tab is doing it. ccspike reads the records Claude Code
-already keeps on your computer. It names the tab, and the one request, that wrote the most into the
-prompt cache, the kind of usage that jumps.
+**Which of your Claude Code tabs used so much just now?** Claude Code is an AI that writes code in a
+terminal. With several tabs of it open the usage can jump, and nothing says which tab it was. ccspike
+looks it up in the records that Claude Code keeps on your computer anyway, and names the tab and the
+one request.
 
-It runs offline, it never writes to Claude Code's files, and it works on a jump that happened before
-you installed it.
+It works offline, changes none of Claude Code's files, and can look back at a jump from before you
+installed it.
 
 ![Terminal output on a dark background. The first line reads "ccspike, trailing 5h, 433 requests,
 5 tabs". Under the heading "CACHE-CREATION 3.80M, top 10 requests 76%" five tabs are listed with
@@ -18,16 +18,16 @@ the note "3 hops, 1.4m from its ancestor". The last lines say raw input, output 
 diffuse and that ranking them is not informative, and that one diagnostic is waiting in the full
 report.](docs/report.png)
 
-That is the tool's own output, not a drawing of it. The transcripts behind it are invented, written
-by `docs/demo.mjs`, so no private prompt is in the picture, and the two commands under "Try it"
-print it again on any machine, down to the clock times. In that window of 433 requests, the ten
-heaviest hold 76% of all the cache-creation tokens and one request holds 18%. The other three kinds
-of token are spread so evenly that a ranking of them says nothing, and the report says so instead of
-printing one anyway.
+*Its real output, on made-up records, so that no private prompt is in the picture. One tab out of five
+has 46% of it, and a single request in that tab 18%.*
 
-Cache-creation is the kind that spikes. It counts the text written into the prompt cache, so a
-single request that re-reads a large file can be hundreds of times the size of its neighbours,
-while the request before and after it look ordinary.
+Claude Code counts four kinds of tokens, which are pieces of text. Here three of them come evenly, a
+little with every request. The fourth is *cache creation*: text that Claude reads for the first time
+and keeps for the next request. That one jumps. A single request can have hundreds of times as much of
+it as the ones before and after. So the short report ranks the tabs by it, and says of the other three
+that a ranking would tell you nothing.
+
+What ccspike doesn't know is how Anthropic turns tokens into the percentage of your plan.
 
 ## Try it
 
@@ -51,7 +51,7 @@ Nothing to look at? If the window is empty the report names the directory it rea
 found there, so you can tell a quiet afternoon from a config directory that is not where ccspike
 looked.
 
-These two commands print the picture above, number for number:
+These two commands print the picture above again, number for number:
 
 ```bash
 node docs/demo.mjs /tmp/ccspike-demo 2026-12-31T16:00:00Z
@@ -76,14 +76,14 @@ synthetic corpus, and you can run the same.
 requests were 79.4% of cache-creation, with a single one at 719K against a median of 1.4K, while
 output (13.2%) and cache-read (6.6%) were spread thin. The synthetic corpus shows the same shape:
 76.2% for cache-creation, 11.5% for output, 5.7% for cache-read, which `--full` prints beside each
-ranking.
+ranking. That corpus was made up for this tool, so it shows how it works and is no second piece of evidence.
 
 **Concentration also depends on the window, and in a direction nothing guarantees.** On the
 synthetic corpus the top ten are 76.2% of the five-hour window and 17.2% of its last hour, because
 most of the heavy requests sit further back. Swap `--since 2026-12-31T15:00:00Z` into the second
 command above and the same corpus answers `top 10 requests 17%, nothing stands out`. On my machine
 the same workload went the other way: 79.4% over five hours, 34.3% over twenty-four. So every
-ranking carries its share of the window, and a category whose heaviest request holds less than a
+ranking says how much of its own kind it holds, and a kind whose heaviest request holds less than a
 tenth of it is labelled diffuse, to show whether the ranking is worth acting on before you act
 on it.
 
@@ -151,7 +151,7 @@ text turns over 24 hours were harness envelopes that `isMeta` had left unflagged
 carries a matching `sessionId`. With many tabs open, nearness in time alone would regularly attach
 another tab's prompt.
 
-**Units are fixed.** Distance is always a pair, lineage hops and elapsed seconds. Payload size is
+**Units are fixed.** Distance is always a pair, lineage hops and elapsed time. Payload size is
 UTF-8 bytes, never estimated tokens: there is no tokenizer in v1, and no byte count is ever shown as
 a token count.
 
@@ -188,9 +188,9 @@ short command, so on Linux and macOS first put the full path from above into its
 ```
 
 Claude Code passes the session id on stdin, so each tab reports its own share. The line is assembled
-from clauses in priority order and gives up the least useful one first: the window total goes first
-(whatever status line you already run probably shows it), then your own tab's share, and last *which
-tab is responsible*. In very few columns it prints whichever clause still fits. Standing in the config-parser tab of the pinned demo corpus, with the
+from clauses in priority order and gives up the least useful one first: the window total is dropped
+first (whatever status line you already run probably shows it), then your own tab's share, and last
+*which tab has the most*. In very few columns it prints whichever clause still fits. Standing in the config-parser tab of the pinned demo corpus, with the
 width changed for each of the four lines below:
 
 ```bash
