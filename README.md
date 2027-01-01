@@ -91,9 +91,10 @@ on it.
 
 **It never adds the token categories together.** Raw input, output, cache-read and cache-creation
 are counted separately and do not cost the same, so a sum of them is a number nothing bills on.
-The detailed report names the category with every share: *"15.0% of window cache-creation"*, never
-*"15.0% of the window"*. In the short report and in the status line a number without a name is
-cache-creation. There is no total-tokens field anywhere, including in the JSON.
+The detailed report names the category above each ranking: *"15.0% of window cache-creation"*, never
+*"15.0% of the window"*. The rows below it are shares of that category. In the short report and in
+the status line a number without a name is cache-creation. There is no total-tokens field anywhere,
+including in the JSON.
 
 **It never claims a cause.** `--full` and `--json` call what surrounds a request temporal context. I tested two
 plausible causal stories on my machine and both failed: the largest cache-creation event there had
@@ -208,18 +209,18 @@ node dist/cli.js --config-dir /tmp/ccspike-demo \
 At width 0 the line stays empty. In a real session the id arrives on stdin and the
 flag is not needed.
 
-An analysis grows with the transcripts, and it is never cheap enough to repeat on every render. On
-a shared two-core Linux box: about 0.3 s over the 3.5 MB demo corpus, and 3 to 6 s over a 99 MB one
-of 29,380 lines, which `node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you
-want to time it yourself. So `--status` serves a cached snapshot and only one process recomputes
-when it expires: over that 99 MB corpus the status line costs 2 to 4 s cold and under 0.2 s warm,
-and most of the warm figure is Node starting up. With many tabs open that matters: a cold cache
-would otherwise start one analysis per tab at the same moment. Until the first one is done, the other
-tabs show an empty line. The cache lives in the OS temp directory, never in the Claude config directory.
+An analysis grows with the transcripts. On an idle two-core Linux server it took 0.07 s over the
+3.6 MB demo corpus and 0.7 to 0.9 s over a 103 MB one of 29,380 lines, which
+`node docs/demo.mjs /tmp/ccspike-big 2026-12-31T16:00:00Z 36` writes if you want to time it yourself.
+On a busy computer it takes longer. That is too slow to repeat on every render, so `--status` serves a
+cached snapshot and only one process recomputes when it expires: over the same 103 MB the status line
+took 0.7 to 0.9 s cold and 0.04 s warm. With many tabs open that matters: a cold cache would otherwise
+start one analysis per tab at the same moment. Until the first one is done, the other tabs show an
+empty line. The cache lives in the OS temp directory, never in the Claude config directory.
 
 **Already have a status line?** Claude Code allows one command, so compose instead of replacing. The
 wrapper runs yours first, counts how many characters it used, and hands ccspike the remainder. Chinese
-characters and most emoji take two columns each, so with those the line can get too long.
+characters and a few emoji take two columns and count as one, so with those the line can get too long.
 
 ```json
 "statusLine": {
@@ -244,8 +245,8 @@ hashed before and after a run of the compact report, the full report and the sta
 contents and the same modification times.
 
 The status line does write something: a snapshot in a `ccspike` folder in the temp directory, with
-session ids, tab titles and token counts. A tab without a title is stored with the first 60 characters
-of its prompt. Other users of the computer can read that file, and nothing deletes it.
+session ids, tab titles and token counts. A tab without a title is stored with the start of its
+prompt, at most 60 characters. Other users of the computer can read that file, and nothing deletes it.
 
 ## Not in v1
 
