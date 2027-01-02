@@ -31,6 +31,7 @@ test('a transcript is found under any name', { skip: process.platform === 'win32
     ['notes.txt', line('parentUuid', 'null')],
     ['notes.txt', line('sessionId', '"b7c2"')],
     ['notes.txt', line('aiTitle', '"Fix it"')],
+    ['notes.txt', line('pastedContents', '{}')],
     ['code.py', `text = ${JSON.stringify(line('leafUuid', '"b7c2"'))}`],
     ['notes.md', `{"display":"say hello",${line('project', '"/home/me"').slice(1)}`],
   ] as const) {

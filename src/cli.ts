@@ -42,7 +42,7 @@ OPTIONS
   --until <when>     Window end, exclusive. ISO timestamp or relative. Default: now.
   --top <n>          Requests to rank per category. Default: 10.
   --json             Emit JSON instead of the terminal report.
-  --no-prompts       Leave prompts, tab titles and local paths out of any output.
+  --no-prompts       Leave prompts, tab titles, local paths and the names of MCP tools out of any output.
   --no-history       Skip ~/.claude/history.jsonl prompt correlation.
   --config-dir <p>   Override the Claude config directory (else CLAUDE_CONFIG_DIR, else ~/.claude).
   --session <id>     Which tab counts as "here" for --status. Usually read from stdin.
@@ -186,7 +186,8 @@ export function resolveInstant(value: string, now: number): number {
     return now - n * ms;
   }
   const t = Date.parse(value);
-  if (!Number.isFinite(t)) throw new Error(`cannot parse time: "${value}"`);
+  // Not the value itself: a folder can stand there by mistake, and --no-prompts holds for errors too.
+  if (!Number.isFinite(t)) throw new Error('cannot parse time. Give an ISO timestamp, or something like "5h", "90m" or "2d"');
   return t;
 }
 
@@ -271,7 +272,7 @@ function invocation(): string {
  * stack trace into the user's prompt is worse than one that prints nothing.
  */
 async function statusLine(args: Args, window: AnalysisWindow): Promise<string> {
-  const root = args.configDir ?? configDir();
+  const root = path.resolve(args.configDir ?? configDir()); // "claude" is another folder in every folder
   const key = cacheKey(root, args.since, args.until, args.prompts);
   const sessionId = args.session ?? (await readSessionIdFromStdin());
   const width = resolveStatusWidth(args);
@@ -398,8 +399,13 @@ function unexpected(err: unknown): string {
 }
 
 if (invokedDirectly()) {
-  main().catch((err) => {
+  const fail = (err: unknown) => {
     process.stderr.write(`ccspike: ${unexpected(err)}\n`);
     process.exitCode = 1;
+  };
+  // `ccspike --json | head` closes the pipe before everything is written. That is no error.
+  process.stdout.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code !== 'EPIPE') fail(err);
   });
+  main().catch(fail);
 }

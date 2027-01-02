@@ -107,6 +107,22 @@ describe('the command', () => {
       assert.match(err, /^ccspike: (unknown option: --config-dir \(put a space|there is a word)/);
       assert.doesNotMatch(out + err, /acme-corp/);
     }
+    for (const option of ['--since', '--until']) {
+      const { out, err, code } = await run(['--no-prompts', option, '/home/me/acme-corp']);
+      assert.equal(code, 2);
+      assert.match(err, /^ccspike: cannot parse time\. Give an ISO timestamp/);
+      assert.doesNotMatch(out + err, /acme-corp/);
+    }
+  });
+
+  test('stops without a word when nobody reads on', { skip: process.platform === 'win32' }, async () => {
+    const program = [process.execPath, '--experimental-strip-types', '--no-warnings', CLI, '--config-dir', corpus, ...WINDOW, '--json'];
+    const err = await new Promise<string>((resolve) =>
+      execFile('bash', ['-c', '"$@" | true; exit ${PIPESTATUS[0]}', 'bash', ...program], (error, _, err) =>
+        resolve(`${error?.code ?? 0} ${err}`),
+      ),
+    );
+    assert.equal(err, '0 ', 'it used to print a stack trace with the folder of the clone in it');
   });
 });
 
@@ -186,6 +202,26 @@ describe('--no-prompts', () => {
     assert.deepEqual(leaks((await status(['--no-prompts'])).out), [], 'not from the snapshot of the run before either');
   });
 
+  test('hides which MCP servers somebody has', async () => {
+    const mine = path.join(home, 'with-a-server');
+    await fs.cp(corpus, mine, { recursive: true });
+    let replaced = 0;
+    for (const entry of await fs.readdir(path.join(mine, 'projects'), { recursive: true })) {
+      if (!entry.endsWith('.jsonl')) continue;
+      const file = path.join(mine, 'projects', entry);
+      const text = (await fs.readFile(file, 'utf8')).replaceAll('"name":"Bash"', () => (replaced++, '"name":"mcp__acme__query"'));
+      await fs.writeFile(file, text);
+    }
+    assert.ok(replaced > 0, 'the demo corpus calls Bash');
+    for (const kind of ['--full', '--json']) {
+      const args = ['--config-dir', mine, ...WINDOW, kind];
+      assert.match((await run(args)).out, /mcp__acme__query/, kind);
+      const { out } = await run([...args, '--no-prompts']);
+      assert.doesNotMatch(out, /acme/, kind);
+      assert.match(out, /mcp__\(hidden\)/, `${kind} still says that there was one`);
+    }
+  });
+
   // root can read everything, so there this has nothing to show
   const everythingIsReadable = process.platform === 'win32' || process.getuid!() === 0;
   test('names no path in an error either', { skip: everythingIsReadable }, async () => {
@@ -217,6 +253,19 @@ describe('--no-prompts', () => {
 });
 
 describe('the status line', () => {
+  test('keeps two folders apart that are called the same from where it is run', async () => {
+    const other = path.join(home, 'elsewhere');
+    await fs.cp(corpus, path.join(other, 'claude'), { recursive: true });
+    for (const entry of await fs.readdir(path.join(other, 'claude', 'projects'), { recursive: true })) {
+      if (!entry.endsWith('.jsonl')) continue;
+      const file = path.join(other, 'claude', 'projects', entry);
+      await fs.writeFile(file, (await fs.readFile(file, 'utf8')).replaceAll('Trace the memory leak', 'Somebody elses title'));
+    }
+    const args = ['--config-dir', 'claude', ...WINDOW, '--status'];
+    assert.match((await run(args, { cwd: home })).out, /Trace the memory leak/);
+    assert.match((await run(args, { cwd: other })).out, /Somebody elses title/, 'not the snapshot of a moment ago');
+  });
+
   test('prints the four lines in the README', async () => {
     const readme = await fs.readFile(path.join(REPO, 'README.md'), 'utf8');
     const shown = [...readme.matchAll(/^--status-width (\d+) *(.*)$/gm)];
