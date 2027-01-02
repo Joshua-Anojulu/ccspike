@@ -165,7 +165,7 @@ a token count.
 | `--until <when>` | Window end, exclusive. ISO timestamp or relative. Default: now. |
 | `--top <n>` | Requests ranked per category. Default: 10. |
 | `--json` | Machine-readable output instead of the terminal report. |
-| `--no-prompts` | Leave prompts, tab titles and local paths out of any output. |
+| `--no-prompts` | Leave prompts, tab titles, local paths and the names of MCP tools out of any output, errors too. |
 | `--no-history` | Skip `~/.claude/history.jsonl` prompt correlation. |
 | `--config-dir <p>` | Override the config directory (else `CLAUDE_CONFIG_DIR`, else `~/.claude`). |
 | `--session <id>` | Which tab counts as "here" for `--status`. Usually read from stdin. |
@@ -239,7 +239,8 @@ titles, and one about an empty window says where it looked, so use `--no-prompts
 anywhere. The numbers stay. A tab is then called by the start of its session id, and in the JSON its
 title reads `[redacted 35 chars]`. No real transcript is committed to this repository, and every fixture
 is synthetic. A CI job fails if a `.jsonl` file is committed, or a file with one of the names in it that
-the lines of a transcript have. The reports and the status line aren't recognised, so mind what you paste.
+the lines of a transcript have. The JSON report has one of them too, the session id. The report for the
+terminal and the status line have none and aren't recognised, so mind what you paste.
 
 ccspike only reads `~/.claude`. It never modifies, rotates or prunes transcript files. A transcript tree
 hashed before and after a run of the compact report, the full report and the status line had the same

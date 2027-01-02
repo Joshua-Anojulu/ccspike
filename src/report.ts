@@ -690,7 +690,7 @@ function serializeRequest(
           note: 'temporal context, never cause',
           distance: { hops: ctx.hops, elapsedSeconds: ctx.idleGapSeconds },
           nearestPrompt: includePrompts && ctx.prompt ? ctx.prompt : null,
-          ancestorToolUses: ctx.ancestorToolUses,
+          ancestorToolUses: includePrompts ? ctx.ancestorToolUses : ctx.ancestorToolUses.map(withoutServer),
           precedingToolResultBytes: ctx.precedingToolResults.reduce((s, t) => s + t.bytes, 0),
           precedingToolResultCount: ctx.precedingToolResults.length,
           suppressed: ctx.suppressed,
@@ -712,8 +712,18 @@ export function withoutPrompts(result: AnalysisResult): AnalysisResult {
     tabs: new Map(
       [...result.tabs].map(([id, t]) => [id, { ...t, title: name(id), source: 'ai-title' as const }]),
     ),
-    contexts: new Map([...result.contexts].map(([id, { prompt: _, ...rest }]) => [id, rest])),
+    contexts: new Map(
+      [...result.contexts].map(([id, { prompt: _, ...rest }]) => [
+        id,
+        { ...rest, ancestorToolUses: rest.ancestorToolUses.map(withoutServer) },
+      ]),
+    ),
   };
+}
+
+/** `mcp__acme__query` names the server somebody has set up, and that can be a client's. */
+function withoutServer<T extends { name: string }>(use: T): T {
+  return use.name.startsWith('mcp__') ? { ...use, name: 'mcp__(hidden)' } : use;
 }
 
 function redact(s: string): string {
