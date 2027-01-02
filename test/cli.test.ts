@@ -172,7 +172,8 @@ describe('--no-prompts', () => {
       if (said.length > 3) secrets.add(said.split('\n')[0]!.slice(0, 18));
     }
     assert.ok(secrets.size > 8, `only ${secrets.size} things to look for`);
-    const leaks = (text: string) => [...secrets].filter((s) => text.includes(s));
+    // JSON doubles the backslashes of a path on Windows
+    const leaks = (text: string) => [...secrets].filter((s) => text.replaceAll('\\\\', '\\').includes(s));
     // an empty window is its own report, and the only one that says where it looked
     const empty = ['--config-dir', corpus, '--since', '2020-01-01T00:00:00Z', '--until', '2020-01-02T00:00:00Z'];
     for (const kind of [[], ['--full'], ['--json']]) {
